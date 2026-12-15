@@ -39,4 +39,8 @@ public class AudioResponse {
   private LocalDateTime updatedAt;
 
   private String signedUrl;
+
+  private Long lrclibId;
+
+  private Boolean lyricsPinned;
 }

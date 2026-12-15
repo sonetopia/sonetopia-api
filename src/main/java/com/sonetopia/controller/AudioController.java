@@ -25,6 +25,7 @@ import com.sonetopia.model.CreateAudioFromTempRequest;
 import com.sonetopia.model.FetchAudioRequest;
 import com.sonetopia.model.FetchedAudioResponse;
 import com.sonetopia.model.UpdateAudioRequest;
+import com.sonetopia.model.UpdateLyricsRequest;
 import com.sonetopia.model.SearchResponse;
 import com.sonetopia.service.AudioService;
 import com.sonetopia.service.SearchService;
@@ -77,6 +78,12 @@ public class AudioController {
   @PutMapping(path = "/api/v1/audio/{audioId}", consumes = "multipart/form-data", produces = "application/json")
   public WebResponse<AudioResponse> update(@AuthenticationPrincipal User user, @PathVariable("audioId") UUID audioId, @ModelAttribute UpdateAudioRequest request) throws IOException {
     AudioResponse audioResponse = audioService.update(audioId, request, user);
+    return WebResponse.<AudioResponse>builder().data(audioResponse).build();
+  }
+
+  @PutMapping(path = "/api/v1/audio/{audioId}/lyrics", consumes = "application/json", produces = "application/json")
+  public WebResponse<AudioResponse> updateLyrics(@AuthenticationPrincipal User user, @PathVariable("audioId") UUID audioId, @RequestBody UpdateLyricsRequest request) {
+    AudioResponse audioResponse = audioService.updateLyrics(audioId, request, user);
     return WebResponse.<AudioResponse>builder().data(audioResponse).build();
   }
 

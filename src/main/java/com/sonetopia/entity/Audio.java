@@ -67,6 +67,12 @@ public class Audio {
   @Column(name = "source_url", length = 2048)
   private String sourceUrl;
 
+  @Column(name = "lrclib_id")
+  private Long lrclibId;
+
+  @Column(name = "lyrics_pinned", nullable = false)
+  private boolean lyricsPinned;
+
   @Column(name = "created_at")
   private LocalDateTime createdAt;
   

@@ -388,7 +388,8 @@ After a reload, connections that are already open (for example a browser tab tha
 | `422` `"Audio file must not exceed N MiB"` | The audio is over `YT_DLP_MAX_FILESIZE_MIB` |
 | `422` `"Audio duration must not exceed N minutes"` | The video is over `YT_DLP_MAX_DURATION_SECONDS` |
 | `422` `"Unable to fetch from the provided URL"` | yt-dlp failed for another reason. Look for `yt-dlp failed for` or `yt-dlp produced no audio file` in `sudo journalctl -u sonetopia-api.service`. Common causes are an outdated yt-dlp or expired cookies |
-| `502` `"Search is currently unavailable"` | Every search source failed. Same checks as above |
+| `502` `"Search is currently unavailable"` | Every search source failed. The reason is logged after `yt-dlp search via ... failed with exit code`. Search runs without cookies first (YouTube can answer `403` to searches that carry account cookies) and retries with cookies only if that fails |
+| `Requested format is not available` in the log, with a `[jsc]` / `challenge solving failed` warning | yt-dlp's JS challenge solver does not work with the installed deno. Update yt-dlp (use the standalone `yt-dlp_linux` binary, not the Python zipapp) and deno |
 | An admin command starts the app but prints nothing | The jar in `releases/` does not contain the command yet. Deploy first (see [Running a command on the server](#running-a-command-on-the-server)) |
 | `Permission denied` when sourcing `/etc/sonetopia-api.env` | The file is root-only. Use `systemd-run` as described in [Running a command on the server](#running-a-command-on-the-server) |
 | `413` from nginx | A multipart upload is larger than `client_max_body_size` |

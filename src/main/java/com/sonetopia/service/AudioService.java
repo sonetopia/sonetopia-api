@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +28,7 @@ import com.sonetopia.model.CreateAudioFromTempRequest;
 import com.sonetopia.model.FetchAudioRequest;
 import com.sonetopia.model.FetchedAudioResponse;
 import com.sonetopia.model.UpdateAudioRequest;
+import com.sonetopia.model.UpdateLyricsRequest;
 import com.sonetopia.repository.AudioRepository;
 
 @Service 
@@ -67,6 +69,8 @@ public class AudioService {
         .duration(audio.getDuration())
         .createdAt(audio.getCreatedAt())
         .updatedAt(audio.getUpdatedAt())
+        .lrclibId(audio.getLrclibId())
+        .lyricsPinned(audio.isLyricsPinned())
         .build();
   }
 
@@ -291,6 +295,15 @@ public class AudioService {
 
     validationService.validate(request);
 
+    // An automatic lyrics match was made from the old title/artist; it is likely wrong now.
+    // A match the user picked themselves stays.
+    boolean lyricsKeysChanged =
+      !Objects.equals(audio.getTitle(), request.getTitle())
+        || !Objects.equals(audio.getAuthor(), request.getAuthor());
+    if (lyricsKeysChanged && !audio.isLyricsPinned()) {
+      audio.setLrclibId(null);
+    }
+
     audio.setTitle(request.getTitle());
     audio.setType(request.getType());
     audio.setAuthor(request.getAuthor());
@@ -325,6 +338,22 @@ public class AudioService {
     Audio updatedAudio = audioRepository.save(audio);
     
     return toAudioResponse(updatedAudio);
+  }
+
+  /**
+   * Stores which LRCLIB record holds the lyrics. Leaves updated_at alone: lyrics are a reference
+   * the player resolves, not an edit of the audio itself.
+   */
+  @Transactional
+  public AudioResponse updateLyrics(UUID audioId, UpdateLyricsRequest request, User user) {
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+
+    validationService.validate(request);
+
+    audio.setLrclibId(request.getLrclibId());
+    audio.setLyricsPinned(request.isPinned());
+
+    return toAudioResponse(audioRepository.save(audio));
   }
 
   @Transactional

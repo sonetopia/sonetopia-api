@@ -76,7 +76,7 @@ public class YtDlpService {
     command.add(executable);
     command.add("--no-playlist");
     command.add("--no-progress");
-    command.add("--no-warnings");
+    // Warnings stay on: they explain failures such as expired cookies or a broken JS challenge solver.
     command.add("-x");
     command.add("--audio-format");
     command.add("mp3");
@@ -196,6 +196,21 @@ public class YtDlpService {
    * another source; an empty list means the source answered with no tracks.
    */
   public List<SearchResultResponse> search(SearchSource source, String query, int count) {
+    long timeout = Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS);
+    // Search needs no login, and YouTube answers 403 to search requests carrying some account cookies,
+    // so search anonymously first and only retry with cookies (e.g. when the server IP gets a bot check).
+    String output = runForOutput(searchCommand(source, query, count, false), timeout, source);
+    if (output == null && hasCookies()) {
+      logger.info("Retrying yt-dlp search via {} with cookies", source.label());
+      output = runForOutput(searchCommand(source, query, count, true), timeout, source);
+    }
+    if (output == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
+    }
+    return parseSearchResults(output, source.label(), count);
+  }
+
+  private List<String> searchCommand(SearchSource source, String query, int count, boolean withCookies) {
     List<String> command = new ArrayList<>();
     command.add(executable);
     command.add("--flat-playlist");
@@ -203,14 +218,16 @@ public class YtDlpService {
     command.add("--no-warnings");
     command.add("--playlist-end");
     command.add(String.valueOf(count));
-    if (cookiesPath != null && !cookiesPath.isBlank()) {
+    if (withCookies) {
       command.add("--cookies");
       command.add(cookiesPath);
     }
     command.add(searchTarget(source, query, count));
+    return command;
+  }
 
-    String output = runForOutput(command, Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS), source);
-    return parseSearchResults(output, source.label(), count);
+  private boolean hasCookies() {
+    return cookiesPath != null && !cookiesPath.isBlank();
   }
 
   private static String searchTarget(SearchSource source, String query, int count) {
@@ -303,12 +320,11 @@ public class YtDlpService {
     return null;
   }
 
+  /** Returns stdout, or {@code null} when yt-dlp exits with an error (logged with its stderr). */
   private String runForOutput(List<String> command, long timeout, SearchSource source) {
     Process process;
     try {
-      process = new ProcessBuilder(command)
-        .redirectError(ProcessBuilder.Redirect.DISCARD)
-        .start();
+      process = new ProcessBuilder(command).start();
     } catch (IOException exception) {
       throw new ResponseStatusException(
         HttpStatus.INTERNAL_SERVER_ERROR,
@@ -322,6 +338,13 @@ public class YtDlpService {
         return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
       } catch (IOException exception) {
         throw new CompletionException(exception);
+      }
+    });
+    CompletableFuture<String> errors = CompletableFuture.supplyAsync(() -> {
+      try {
+        return new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+      } catch (IOException exception) {
+        return "";
       }
     });
 
@@ -340,8 +363,9 @@ public class YtDlpService {
       throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
     }
     if (process.exitValue() != 0) {
-      logger.warn("yt-dlp search via {} failed with exit code {}", source.label(), process.exitValue());
-      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
+      logger.warn("yt-dlp search via {} failed with exit code {}: {}",
+        source.label(), process.exitValue(), errors.join().strip());
+      return null;
     }
     return output.join();
   }

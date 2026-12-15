@@ -659,6 +659,126 @@ public class AudioControllerTest {
     return response.getData().getToken();
   }
 
+  @Test
+  void testUpdateLyricsPinsRecord() throws Exception {
+    Audio audio = saveAudio("Test Audio", "Test Author", null, false);
+
+    perform(lyricsRequest(audio.getId(), "{\"lrclibId\": 3396226, \"pinned\": true}"))
+      .andExpect(status().isOk())
+      .andDo(result -> {
+        WebResponse<AudioResponse> webResponse = objectMapper.readValue(result.getResponse().getContentAsString(), new TypeReference<WebResponse<AudioResponse>>() {});
+        assertEquals(3396226L, webResponse.getData().getLrclibId());
+        assertTrue(webResponse.getData().getLyricsPinned());
+      });
+
+    Audio saved = audioRepository.findById(audio.getId()).orElseThrow();
+    assertEquals(3396226L, saved.getLrclibId());
+    assertTrue(saved.isLyricsPinned());
+  }
+
+  @Test
+  void testUpdateLyricsMarksAudioAsHavingNoLyrics() throws Exception {
+    Audio audio = saveAudio("Test Audio", "Test Author", 42L, false);
+
+    perform(lyricsRequest(audio.getId(), "{\"lrclibId\": null, \"pinned\": true}"))
+      .andExpect(status().isOk());
+
+    Audio saved = audioRepository.findById(audio.getId()).orElseThrow();
+    assertNull(saved.getLrclibId());
+    assertTrue(saved.isLyricsPinned());
+  }
+
+  @Test
+  void testUpdateLyricsWithoutPinnedFieldStoresAutomaticMatch() throws Exception {
+    Audio audio = saveAudio("Test Audio", "Test Author", null, false);
+
+    perform(lyricsRequest(audio.getId(), "{\"lrclibId\": 7}"))
+      .andExpect(status().isOk());
+
+    Audio saved = audioRepository.findById(audio.getId()).orElseThrow();
+    assertEquals(7L, saved.getLrclibId());
+    assertFalse(saved.isLyricsPinned());
+  }
+
+  @Test
+  void testUpdateLyricsRejectsNonPositiveId() throws Exception {
+    Audio audio = saveAudio("Test Audio", "Test Author", null, false);
+
+    perform(lyricsRequest(audio.getId(), "{\"lrclibId\": 0, \"pinned\": true}"))
+      .andExpect(status().isBadRequest());
+
+    assertNull(audioRepository.findById(audio.getId()).orElseThrow().getLrclibId());
+  }
+
+  @Test
+  void testUpdateLyricsNotFound() throws Exception {
+    perform(lyricsRequest(UUID.randomUUID(), "{\"lrclibId\": 1, \"pinned\": true}"))
+      .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void testUpdateAudioClearsAutomaticLyricsMatchWhenTitleChanges() throws Exception {
+    Audio audio = saveAudio("Test Audio", "Test Author", 42L, false);
+
+    perform(updateRequest(audio.getId(), "Renamed Audio", "Test Author", "New Album"))
+      .andExpect(status().isOk());
+
+    assertNull(audioRepository.findById(audio.getId()).orElseThrow().getLrclibId());
+  }
+
+  @Test
+  void testUpdateAudioKeepsAutomaticLyricsMatchWhenTitleAndArtistStay() throws Exception {
+    Audio audio = saveAudio("Test Audio", "Test Author", 42L, false);
+
+    perform(updateRequest(audio.getId(), "Test Audio", "Test Author", "New Album"))
+      .andExpect(status().isOk());
+
+    assertEquals(42L, audioRepository.findById(audio.getId()).orElseThrow().getLrclibId());
+  }
+
+  @Test
+  void testUpdateAudioKeepsPinnedLyrics() throws Exception {
+    Audio audio = saveAudio("Test Audio", "Test Author", 42L, true);
+
+    perform(updateRequest(audio.getId(), "Renamed Audio", "Other Author", null))
+      .andExpect(status().isOk());
+
+    Audio saved = audioRepository.findById(audio.getId()).orElseThrow();
+    assertEquals(42L, saved.getLrclibId());
+    assertTrue(saved.isLyricsPinned());
+  }
+
+  private Audio saveAudio(String title, String author, Long lrclibId, boolean lyricsPinned) {
+    Audio audio = new Audio();
+    audio.setId(UUID.randomUUID());
+    audio.setUser(userRepository.findByUsername("test").orElseThrow());
+    audio.setTitle(title);
+    audio.setAuthor(author);
+    audio.setStorageKey("random-string");
+    audio.setMimeType("audio/mpeg");
+    audio.setFileSize(1024L);
+    audio.setLrclibId(lrclibId);
+    audio.setLyricsPinned(lyricsPinned);
+    audio.setCreatedAt(LocalDateTime.now());
+    audio.setUpdatedAt(LocalDateTime.now());
+    return audioRepository.save(audio);
+  }
+
+  private MockHttpServletRequestBuilder lyricsRequest(UUID audioId, String json) {
+    return put("/api/v1/audio/" + audioId + "/lyrics")
+      .contentType("application/json")
+      .content(json);
+  }
+
+  private MockMultipartHttpServletRequestBuilder updateRequest(UUID audioId, String title, String author, String album) {
+    MockMultipartHttpServletRequestBuilder request = multipart("/api/v1/audio/" + audioId);
+    request.param("title", title);
+    if (author != null) request.param("author", author);
+    if (album != null) request.param("album", album);
+    request.with(req -> { req.setMethod("PUT"); return req; });
+    return request;
+  }
+
   private ResultActions perform(MockMultipartHttpServletRequestBuilder request) throws Exception {
     return mockMvc.perform(request.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken));
   }
