@@ -1,6 +1,11 @@
 package com.sonetopia.service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.UUID;
@@ -23,6 +28,8 @@ import org.springframework.web.server.ResponseStatusException;
 import com.sonetopia.entity.User;
 import com.sonetopia.model.AuthResponse;
 import com.sonetopia.model.AppleLoginRequest;
+import com.sonetopia.model.ForgotPasswordRequest;
+import com.sonetopia.model.ResetPasswordRequest;
 import com.sonetopia.model.GithubLoginRequest;
 import com.sonetopia.model.GoogleLoginRequest;
 import com.sonetopia.model.LoginRequest;
@@ -173,6 +180,87 @@ public class AuthService {
     user.setEmailVerificationSentAt(now);
     user.setUpdatedAt(now);
     userRepository.save(user);
+  }
+
+  private final Map<String, Instant> passwordResetRequests = new ConcurrentHashMap<>();
+
+  /**
+   * Always answers the same way, whether or not the email has an account. The cooldown applies to
+   * every address for the same reason.
+   */
+  public void requestPasswordReset(ForgotPasswordRequest request) {
+    validationService.validate(request);
+
+    String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
+    Instant now = Instant.now();
+
+    if (passwordResetRequests.size() > 10_000) {
+      passwordResetRequests.values().removeIf(sentAt -> sentAt.plusSeconds(verificationResendCooldownSeconds).isBefore(now));
+    }
+    Instant previous = passwordResetRequests.get(email);
+    if (previous != null) {
+      long waitSeconds = verificationResendCooldownSeconds - Duration.between(previous, now).getSeconds();
+      if (waitSeconds > 0) {
+        throw new ResponseStatusException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          "Please wait " + waitSeconds + " seconds before requesting another reset email"
+        );
+      }
+    }
+    passwordResetRequests.put(email, now);
+
+    User user = userRepository.findByEmailIgnoreCase(email).orElse(null);
+    if (user == null) {
+      return;
+    }
+
+    try {
+      emailService.sendPasswordResetEmail(user, jwtService.generatePasswordResetToken(user));
+    } catch (MailException exception) {
+      logger.error("Failed to send password reset email to {}", user.getEmail(), exception);
+      throw new ResponseStatusException(
+        HttpStatus.BAD_GATEWAY,
+        "Failed to send password reset email",
+        exception
+      );
+    }
+  }
+
+  @Transactional
+  public void resetPassword(ResetPasswordRequest request) {
+    validationService.validate(request);
+
+    ResponseStatusException invalid = new ResponseStatusException(
+      HttpStatus.BAD_REQUEST,
+      "Invalid or expired reset link"
+    );
+
+    JwtService.PasswordResetClaims claims;
+    try {
+      claims = jwtService.extractPasswordResetClaims(request.getToken());
+    } catch (RuntimeException exception) {
+      throw invalid;
+    }
+
+    User user = userRepository.findById(claims.userId()).orElseThrow(() -> invalid);
+    boolean unchanged = MessageDigest.isEqual(
+      JwtService.passwordFingerprint(user).getBytes(StandardCharsets.UTF_8),
+      claims.passwordFingerprint().getBytes(StandardCharsets.UTF_8)
+    );
+    if (!unchanged) {
+      throw invalid;
+    }
+
+    LocalDateTime now = LocalDateTime.now();
+    user.setPassword(passwordEncoder.encode(request.getPassword()));
+    // Opening the link proves the mailbox is theirs.
+    if (user.getEmailVerifiedAt() == null) {
+      user.setEmailVerifiedAt(now);
+    }
+    user.setUpdatedAt(now);
+    userRepository.save(user);
+
+    refreshTokenService.revokeAll(user.getId());
   }
 
   @Transactional
