@@ -77,7 +77,10 @@ public class AuthService {
   @Value("${app.email.verification-resend-cooldown-seconds:60}")
   private long verificationResendCooldownSeconds;
 
-  @Transactional
+  @Autowired
+  private UserCapacityService capacityService;
+
+  @Transactional(noRollbackFor = WaitlistedException.class)
   public AuthResponse register(RegisterRequest request) {
     validationService.validate(request);
 
@@ -89,6 +92,9 @@ public class AuthService {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already exists");
     }
 
+    // No seat: the account is kept as a waiting list entry, without a verification email.
+    boolean seat = capacityService.hasFreeSeat();
+
     LocalDateTime now = LocalDateTime.now();
 
     User user = new User();
@@ -98,11 +104,15 @@ public class AuthService {
     user.setPassword(passwordEncoder.encode(request.getPassword()));
     user.setStorageUsed(0L);
     user.setIsAdmin(false);
-    user.setEmailVerificationSentAt(now);
+    user.setEmailVerificationSentAt(seat ? now : null);
     user.setCreatedAt(now);
     user.setUpdatedAt(now);
 
     userRepository.save(user);
+
+    if (!seat) {
+      throw new WaitlistedException();
+    }
 
     try {
       emailService.sendVerificationEmail(user, jwtService.generateEmailVerificationToken(user));
@@ -118,7 +128,7 @@ public class AuthService {
     return buildAuthResponse(user);
   }
 
-  @Transactional
+  @Transactional(noRollbackFor = WaitlistedException.class)
   public void verifyEmail(String token) {
     UUID userId;
     try {
@@ -138,6 +148,12 @@ public class AuthService {
         ));
 
     if (user.getEmailVerifiedAt() == null) {
+      if (!capacityService.canVerify()) {
+        // The seat was taken while the email sat unopened: back to the waiting list.
+        user.setEmailVerificationSentAt(null);
+        userRepository.save(user);
+        throw new WaitlistedException();
+      }
       LocalDateTime now = LocalDateTime.now();
       user.setEmailVerifiedAt(now);
       user.setUpdatedAt(now);
@@ -151,6 +167,17 @@ public class AuthService {
     User user = userRepository.findByEmail(request.getEmail()).orElse(null);
     if (user == null || user.getEmailVerifiedAt() != null) {
       return;
+    }
+
+    // The waiting list is first come, first served: the invitation email comes from the admin command.
+    if (UserCapacityService.isWaitlisted(user)) {
+      return;
+    }
+
+    if (!capacityService.holdsReservation(user) && !capacityService.hasFreeSeat()) {
+      user.setEmailVerificationSentAt(null);
+      userRepository.save(user);
+      throw new WaitlistedException();
     }
 
     LocalDateTime now = LocalDateTime.now();
@@ -283,10 +310,14 @@ public class AuthService {
       );
     }
 
+    if (UserCapacityService.isWaitlisted(user)) {
+      throw new WaitlistedException();
+    }
+
     return buildAuthResponse(user);
   }
 
-  @Transactional
+  @Transactional(noRollbackFor = WaitlistedException.class)
   public AuthResponse loginWithGoogle(GoogleLoginRequest request) {
     validationService.validate(request);
 
@@ -318,7 +349,7 @@ public class AuthService {
     );
   }
 
-  @Transactional
+  @Transactional(noRollbackFor = WaitlistedException.class)
   public AuthResponse loginWithGithub(GithubLoginRequest request) {
     validationService.validate(request);
 
@@ -332,7 +363,7 @@ public class AuthService {
     );
   }
 
-  @Transactional
+  @Transactional(noRollbackFor = WaitlistedException.class)
   public AuthResponse loginWithApple(AppleLoginRequest request) {
     validationService.validate(request);
 
@@ -374,8 +405,11 @@ public class AuthService {
   ) {
     LocalDateTime now = LocalDateTime.now();
     User user = findUserByProviderId(provider, providerId);
+    boolean created = false;
+    boolean linked = false;
 
     if (user == null) {
+      linked = true;
       if (email == null || email.isBlank()) {
         throw new ResponseStatusException(
           HttpStatus.UNAUTHORIZED,
@@ -386,6 +420,7 @@ public class AuthService {
       user = userRepository.findByEmail(email).orElse(null);
 
       if (user == null) {
+        created = true;
         user = new User();
         user.setUsername(generateUsername(email));
         user.setName(resolveName(name, email));
@@ -401,13 +436,31 @@ public class AuthService {
       }
 
       setProviderId(provider, user, providerId);
-      if (user.getEmailVerifiedAt() == null) {
-        user.setEmailVerifiedAt(now);
+    }
+
+    // Signing in with a provider proves the email, but a seat is still needed to be verified.
+    if (user.getEmailVerifiedAt() == null) {
+      boolean verifyNow;
+      if (created) {
+        verifyNow = capacityService.hasFreeSeat();
+      } else if (UserCapacityService.isWaitlisted(user)) {
+        verifyNow = false;
+      } else {
+        verifyNow = capacityService.canVerify();
       }
+
       user.setUpdatedAt(now);
+      if (verifyNow) {
+        user.setEmailVerifiedAt(now);
+      } else {
+        user.setEmailVerificationSentAt(null);
+      }
       userRepository.save(user);
-    } else if (user.getEmailVerifiedAt() == null) {
-      user.setEmailVerifiedAt(now);
+
+      if (!verifyNow) {
+        throw new WaitlistedException();
+      }
+    } else if (linked) {
       user.setUpdatedAt(now);
       userRepository.save(user);
     }

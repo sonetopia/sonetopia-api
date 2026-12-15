@@ -95,8 +95,12 @@ public class EmailService {
     mailSender.send(message);
   }
 
-
   public void sendVerificationEmail(User user, String token) {
+    sendVerificationEmail(user, token, false);
+  }
+
+  /** {@code seatOpened}: the account was on the waiting list and now has a seat to claim. */
+  public void sendVerificationEmail(User user, String token, boolean seatOpened) {
     if (!enabled) {
       return;
     }
@@ -113,8 +117,13 @@ public class EmailService {
       MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
       helper.setFrom(from, fromName);
       helper.setTo(user.getEmail());
-      helper.setSubject("Verify your " + fromName + " email");
-      helper.setText(buildPlainText(displayName, url), buildHtml(template, displayName, url));
+      helper.setSubject(seatOpened
+          ? "A seat opened up on " + fromName
+          : "Verify your " + fromName + " email");
+      helper.setText(
+        buildPlainText(displayName, url, seatOpened),
+        buildHtml(template, displayName, url, seatOpened)
+      );
     } catch (MessagingException | UnsupportedEncodingException exception) {
       throw new MailPreparationException("Failed to build verification email", exception);
     }
@@ -122,26 +131,40 @@ public class EmailService {
     mailSender.send(message);
   }
 
-  private String buildPlainText(String displayName, String url) {
+  private String buildPlainText(String displayName, String url, boolean seatOpened) {
+    String intro = seatOpened
+        ? "Good news: a seat just opened up on " + fromName + ". Claim it by verifying your email within 24 hours."
+        : "Verify your " + fromName + " account by opening this link:";
     return """
         Hi %s,
 
-        Verify your %s account by opening this link:
+        %s
         %s
 
         If you did not create this account, you can ignore this email.
 
         (c) %d %s
-        """.formatted(displayName, fromName, url, Year.now().getValue(), fromName);
+        """.formatted(displayName, intro, url, Year.now().getValue(), fromName);
   }
 
   private String buildHtml(String template, String displayName, String url) {
+    return buildHtml(template, displayName, url, false);
+  }
+
+  private String buildHtml(String template, String displayName, String url, boolean seatOpened) {
+    String intro = seatOpened
+        ? "Good news: a seat just opened up on " + HtmlUtils.htmlEscape(fromName)
+            + ". Confirm your email address within 24 hours to claim it and start building your music library."
+        : "Thanks for joining " + HtmlUtils.htmlEscape(fromName)
+            + ". Confirm your email address to activate your account and start building your music library.";
+
     String logo = logoUrl.isBlank()
         ? "<div style=\"width:48px;height:48px;background-color:#d46420;border-radius:14px;color:#fffbf4;font-size:26px;line-height:48px;text-align:center;font-weight:700;\">&#9835;</div>"
         : "<img src=\"" + HtmlUtils.htmlEscape(logoUrl) + "\" width=\"48\" height=\"48\" alt=\""
             + HtmlUtils.htmlEscape(fromName) + "\" style=\"display:block;border-radius:14px;\">";
 
     return template
+        .replace("{{intro}}", intro)
         .replace("{{logo}}", logo)
         .replace("{{appName}}", HtmlUtils.htmlEscape(fromName))
         .replace("{{name}}", HtmlUtils.htmlEscape(displayName))
