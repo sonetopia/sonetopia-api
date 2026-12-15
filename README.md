@@ -1,6 +1,6 @@
 # Sonetopia API
 
-Backend for Sonetopia, a personal music library: upload audio, import it from a URL (YouTube Music, YouTube, SoundCloud and anything else yt-dlp supports), organise it into playlists, and stream it with signed URLs.
+Backend for Sonetopia, a personal music library: upload audio, import it from a URL (YouTube Music, YouTube, SoundCloud and anything else yt-dlp supports), attach lyrics, organise it into playlists, and stream it with signed URLs. Accounts are limited to a number of seats, with a waiting list.
 
 - **Stack:** Java 25, Spring Boot 4, Spring Security (JWT), Spring Data JPA, Flyway, PostgreSQL
 - **Audio import:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) + [ffmpeg](https://ffmpeg.org/)
@@ -13,6 +13,8 @@ Backend for Sonetopia, a personal music library: upload audio, import it from a 
 - [Configuration](#configuration)
 - [Tests](#tests)
 - [API overview](#api-overview)
+- [The waiting list](#the-waiting-list)
+- [Lyrics](#lyrics)
 - [Importing audio from a URL](#importing-audio-from-a-url)
 - [Admin commands](#admin-commands)
 - [Deployment](#deployment)
@@ -35,7 +37,14 @@ Backend for Sonetopia, a personal music library: upload audio, import it from a 
    createdb sonetopia
    ```
 
-2. Export the required environment variables (see [Configuration](#configuration) for all of them):
+2. Set the environment variables. Copy `.env.example` to `.env` (it is git-ignored), edit it, and load it into your shell:
+
+   ```bash
+   cp .env.example .env
+   set -a; source .env; set +a
+   ```
+
+   Or export the required ones by hand (see [Configuration](#configuration) for all of them):
 
    ```bash
    export DB_URL=jdbc:postgresql://localhost:5432/sonetopia
@@ -63,7 +72,7 @@ Backend for Sonetopia, a personal music library: upload audio, import it from a 
 
 ## Configuration
 
-Everything is configured through environment variables (see `src/main/resources/application.properties`). Variables without a default are required.
+Everything is configured through environment variables (see `src/main/resources/application.properties`). Variables without a default are required. [`.env.example`](.env.example) lists all of them with their defaults; on the server the same file format is used as the systemd `EnvironmentFile` (`/etc/sonetopia-api.env`).
 
 ### Core
 
@@ -124,6 +133,44 @@ As a rule of thumb the mp3 output (VBR quality 0) is about 110 MB per hour of au
 The tests need a local PostgreSQL with a database named `sonetopia` and the credentials from `src/test/resources/application.properties` (`postgres` / `password`). They use their own schema, `sonetopia_test`, which Flyway creates and the tests wipe.
 
 ```bash
+./mvnw test
+```
+
+The tests do **not** read `DB_URL`, `DB_USERNAME` or `DB_PASSWORD`, so loading your `.env` or the server's environment file changes nothing for them. If the database rejects those credentials, the whole Spring context fails to load and every `@SpringBootTest` fails with `password authentication failed for user "postgres"`, followed by many `ApplicationContext failure threshold (1) exceeded` errors. The first `Caused by:` in `target/surefire-reports/*.txt` shows the real reason.
+
+To point the tests at another database, override the three Spring properties with environment variables (they win over the properties file):
+
+```bash
+SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/sonetopia_test?currentSchema=sonetopia_test" \
+SPRING_DATASOURCE_USERNAME=sonetopia_test \
+SPRING_DATASOURCE_PASSWORD=secret \
+./mvnw test
+```
+
+Use a throwaway database of its own: the tests create and wipe the `sonetopia_test` schema, so do not point them at the production database.
+
+### Running the tests on the server
+
+The server has no `launch.json`, and `/etc/sonetopia-api.env` is root-only and uses other variable names (`DB_*`), so it cannot be reused. Give the tests their own database and a small file owned by `deploy`:
+
+```bash
+# once, as an admin
+sudo -u postgres psql <<'SQL'
+CREATE USER sonetopia_test WITH PASSWORD 'choose-a-password';
+CREATE DATABASE sonetopia_test OWNER sonetopia_test;
+SQL
+
+# once, as deploy
+cat > ~/test.env <<'ENV'
+SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/sonetopia_test?currentSchema=sonetopia_test
+SPRING_DATASOURCE_USERNAME=sonetopia_test
+SPRING_DATASOURCE_PASSWORD=choose-a-password
+ENV
+chmod 600 ~/test.env
+
+# every time
+cd /opt/sonetopia-api
+set -a; source ~/test.env; set +a
 ./mvnw test
 ```
 
@@ -366,7 +413,7 @@ curl -s https://sonetopia-api.luckyabdillah.com/health
 
 ### Notes
 
-- **Run `./mvnw test` on your own machine before pushing.** The deploy build skips tests (`-DskipTests`) because they need a local PostgreSQL.
+- **Run `./mvnw test` before deploying**, on your own machine or on the server with its own test database ([Running the tests on the server](#running-the-tests-on-the-server)). The deploy build skips tests (`-DskipTests`) because they need a PostgreSQL they can wipe.
 - **Database migrations run on startup** (Flyway). The app refuses to start if the schema does not match the entities, so check the journal after every deploy that adds a migration.
 - **Use `sudo` with `journalctl`.** Without it only your own user's messages are shown, so the service log looks empty.
 - **Rolling back:** `install ... releases/sonetopia-api.previous.jar releases/sonetopia-api.jar`, then restart. Migrations are not reverted, so only roll back across releases that did not change the schema.
