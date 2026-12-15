@@ -37,6 +37,8 @@ import com.sonetopia.entity.Audio;
 import com.sonetopia.entity.Playlist;
 import com.sonetopia.model.AuthResponse;
 import com.sonetopia.model.AppleLoginRequest;
+import com.sonetopia.model.ForgotPasswordRequest;
+import com.sonetopia.model.ResetPasswordRequest;
 import com.sonetopia.model.GithubLoginRequest;
 import com.sonetopia.model.GoogleLoginRequest;
 import com.sonetopia.model.LoginRequest;
@@ -1127,6 +1129,57 @@ public class AuthControllerTest {
       .andExpectAll(
         status().is5xxServerError()
       );
+  }
+
+  @Test
+  void testResetPasswordChangesThePasswordAndTheLinkWorksOnce() throws Exception {
+    User user = userRepository.findByUsername("test").orElseThrow();
+    String token = jwtService.generatePasswordResetToken(user);
+    String body = objectMapper.writeValueAsString(
+      ResetPasswordRequest.builder().token(token).password("brand-new-pass").build()
+    );
+
+    mockMvc.perform(post("/api/auth/reset-password")
+        .contentType("application/json")
+        .content(body)
+      ).andExpect(status().isOk());
+
+    User updated = userRepository.findByUsername("test").orElseThrow();
+    assertTrue(passwordEncoder.matches("brand-new-pass", updated.getPassword()));
+    login("test", "brand-new-pass");
+
+    mockMvc.perform(post("/api/auth/login")
+        .contentType("application/json")
+        .content(objectMapper.writeValueAsString(new LoginRequest("test", "test")))
+      ).andExpect(status().isUnauthorized());
+
+    // the token carries a fingerprint of the old password, so it is spent
+    mockMvc.perform(post("/api/auth/reset-password")
+        .contentType("application/json")
+        .content(body)
+      ).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void testResetPasswordRejectsAnInvalidToken() throws Exception {
+    String body = objectMapper.writeValueAsString(
+      ResetPasswordRequest.builder().token("not.a.token").password("brand-new-pass").build()
+    );
+
+    mockMvc.perform(post("/api/auth/reset-password")
+        .contentType("application/json")
+        .content(body)
+      ).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void testForgotPasswordAnswersTheSameForUnknownEmails() throws Exception {
+    for (String email : new String[] {"test@gmail.com", "nobody@gmail.com"}) {
+      mockMvc.perform(post("/api/auth/forgot-password")
+          .contentType("application/json")
+          .content(objectMapper.writeValueAsString(ForgotPasswordRequest.builder().email(email).build()))
+        ).andExpect(status().isOk());
+    }
   }
 
   private String login(String username, String password) throws Exception {

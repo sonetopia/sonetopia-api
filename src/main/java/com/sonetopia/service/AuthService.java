@@ -285,7 +285,9 @@ public class AuthService {
       user.setEmailVerifiedAt(now);
     }
     user.setUpdatedAt(now);
-    userRepository.save(user);
+    // Flush first: revokeAll is a bulk update that clears the persistence context, which would
+    // silently throw away the pending password change.
+    userRepository.saveAndFlush(user);
 
     refreshTokenService.revokeAll(user.getId());
   }
