@@ -27,6 +27,7 @@ import com.sonetopia.model.CreateAudioRequest;
 import com.sonetopia.model.CreateAudioFromTempRequest;
 import com.sonetopia.model.FetchAudioRequest;
 import com.sonetopia.model.FetchedAudioResponse;
+import com.sonetopia.model.LyricsFileResponse;
 import com.sonetopia.model.UpdateAudioRequest;
 import com.sonetopia.model.UpdateLyricsRequest;
 import com.sonetopia.repository.AudioRepository;
@@ -71,6 +72,8 @@ public class AudioService {
         .updatedAt(audio.getUpdatedAt())
         .lrclibId(audio.getLrclibId())
         .lyricsPinned(audio.isLyricsPinned())
+        .hasLyricsFile(audio.getLyricStorageKey() != null)
+        .lyricsFileVersion(audio.getLyricVersion())
         .build();
   }
 
@@ -84,7 +87,15 @@ public class AudioService {
 
     MultipartFile audioFile = request.getAudioFile();
     MultipartFile imageCover = request.getImageCover();
-    long uploadSize = audioFile.getSize() + (imageCover == null ? 0L : imageCover.getSize());
+    MultipartFile lyricsFile = request.getLyricsFile();
+    boolean hasLyricsFile = lyricsFile != null && !lyricsFile.isEmpty();
+    if (hasLyricsFile) {
+      // Reject a bad file before anything is charged or written.
+      localAudioStorageService.validateLyricsFile(lyricsFile);
+    }
+    long uploadSize = audioFile.getSize()
+      + (imageCover == null ? 0L : imageCover.getSize())
+      + (hasLyricsFile ? lyricsFile.getSize() : 0L);
     storageQuotaService.addUsage(user, uploadSize);
     
     audio.setTitle(request.getTitle());
@@ -119,6 +130,12 @@ public class AudioService {
         audio.setCoverFileSize(imageCover.getSize());
         audio.setCoverVersion(1);
         audio.setCoverStorageKey(imageCoverStorageKey);
+      }
+
+      if (hasLyricsFile) {
+        audio.setLyricStorageKey(localAudioStorageService.storeLyricsFile(user.getId(), audio.getId(), lyricsFile));
+        audio.setLyricFileSize(lyricsFile.getSize());
+        audio.setLyricVersion(1);
       }
   
       audioRepository.save(audio);
@@ -357,12 +374,89 @@ public class AudioService {
   }
 
   @Transactional
+  public AudioResponse removeCover(UUID audioId, User user) {
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+
+    if (audio.getCoverStorageKey() == null) {
+      return toAudioResponse(audio);
+    }
+
+    localAudioStorageService.delete(audio.getCoverStorageKey());
+    storageQuotaService.removeUsage(user, audio.getCoverFileSize() == null ? 0L : audio.getCoverFileSize());
+
+    audio.setCoverStorageKey(null);
+    audio.setCoverMimeType(null);
+    audio.setCoverFileSize(null);
+    audio.setCoverVersion(null);
+    audio.setUpdatedAt(LocalDateTime.now());
+
+    return toAudioResponse(audioRepository.save(audio));
+  }
+
+  /** Adds or replaces the user's own lyrics file (.lrc or .txt). Leaves updated_at alone, like updateLyrics. */
+  @Transactional(rollbackFor = {IOException.class, RuntimeException.class})
+  public AudioResponse setLyricsFile(UUID audioId, MultipartFile lyricsFile, User user) throws IOException {
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+
+    localAudioStorageService.validateLyricsFile(lyricsFile);
+
+    long previousSize = audio.getLyricFileSize() == null ? 0L : audio.getLyricFileSize();
+    long sizeDelta = lyricsFile.getSize() - previousSize;
+    if (sizeDelta > 0) {
+      storageQuotaService.addUsage(user, sizeDelta);
+    } else if (sizeDelta < 0) {
+      storageQuotaService.removeUsage(user, -sizeDelta);
+    }
+
+    audio.setLyricStorageKey(localAudioStorageService.storeLyricsFile(user.getId(), audio.getId(), lyricsFile));
+    audio.setLyricFileSize(lyricsFile.getSize());
+    audio.setLyricVersion(audio.getLyricVersion() == null ? 1 : audio.getLyricVersion() + 1);
+
+    return toAudioResponse(audioRepository.save(audio));
+  }
+
+  @Transactional
+  public AudioResponse removeLyricsFile(UUID audioId, User user) {
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+
+    if (audio.getLyricStorageKey() == null) {
+      return toAudioResponse(audio);
+    }
+
+    localAudioStorageService.delete(audio.getLyricStorageKey());
+    storageQuotaService.removeUsage(user, audio.getLyricFileSize() == null ? 0L : audio.getLyricFileSize());
+
+    audio.setLyricStorageKey(null);
+    audio.setLyricFileSize(null);
+    // Keeps counting up so a client never mistakes a later file for an older cached one.
+    audio.setLyricVersion(audio.getLyricVersion() == null ? 1 : audio.getLyricVersion() + 1);
+
+    return toAudioResponse(audioRepository.save(audio));
+  }
+
+  @Transactional(readOnly = true)
+  public LyricsFileResponse getLyricsFile(UUID audioId, User user) throws IOException {
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+
+    if (audio.getLyricStorageKey() == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Lyrics file not found");
+    }
+
+    return LyricsFileResponse.builder()
+      .content(localAudioStorageService.readLyricsFile(audio.getLyricStorageKey()))
+      .version(audio.getLyricVersion())
+      .build();
+  }
+
+  @Transactional
   public void delete(UUID audioId, User user) {
     Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
 
     localAudioStorageService.deleteAudioDirectory(user.getId(), audio.getId());
 
-    long deletedSize = audio.getFileSize() + (audio.getCoverFileSize() == null ? 0L : audio.getCoverFileSize());
+    long deletedSize = audio.getFileSize()
+      + (audio.getCoverFileSize() == null ? 0L : audio.getCoverFileSize())
+      + (audio.getLyricFileSize() == null ? 0L : audio.getLyricFileSize());
     storageQuotaService.removeUsage(user, deletedSize);
 
     audioRepository.delete(audio);

@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.sonetopia.model.AuthResponse;
 import com.sonetopia.model.AppleLoginRequest;
+import com.sonetopia.model.ForgotPasswordRequest;
+import com.sonetopia.model.ResetPasswordRequest;
 import com.sonetopia.model.GithubLoginRequest;
 import com.sonetopia.model.GoogleLoginRequest;
 import com.sonetopia.model.LoginRequest;
@@ -121,6 +123,20 @@ public class AuthController {
     return WebResponse.<String>builder()
       .data("If the email is registered and unverified, a verification email has been sent.")
       .build();
+  }
+
+  @PostMapping(path = "/forgot-password", consumes = "application/json", produces = "application/json")
+  public WebResponse<String> forgotPassword(@RequestBody ForgotPasswordRequest request) {
+    authService.requestPasswordReset(request);
+    return WebResponse.<String>builder()
+      .data("If an account uses that email, a password reset link has been sent.")
+      .build();
+  }
+
+  @PostMapping(path = "/reset-password", consumes = "application/json", produces = "application/json")
+  public WebResponse<String> resetPassword(@RequestBody ResetPasswordRequest request) {
+    authService.resetPassword(request);
+    return WebResponse.<String>builder().data("Password updated. You can sign in with it now.").build();
   }
 
   private WebResponse<AuthResponse> createAuthResponse(

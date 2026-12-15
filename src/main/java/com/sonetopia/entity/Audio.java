@@ -73,6 +73,15 @@ public class Audio {
   @Column(name = "lyrics_pinned", nullable = false)
   private boolean lyricsPinned;
 
+  @Column(name = "lyric_storage_key", length = 512)
+  private String lyricStorageKey;
+
+  @Column(name = "lyric_file_size")
+  private Long lyricFileSize;
+
+  @Column(name = "lyric_version")
+  private Integer lyricVersion;
+
   @Column(name = "created_at")
   private LocalDateTime createdAt;
   

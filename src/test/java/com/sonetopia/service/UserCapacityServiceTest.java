@@ -1,0 +1,66 @@
+package com.sonetopia.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.time.LocalDateTime;
+
+import org.junit.jupiter.api.Test;
+
+import com.sonetopia.entity.User;
+import com.sonetopia.repository.UserRepository;
+
+class UserCapacityServiceTest {
+
+  private static final long DAY_MS = 86_400_000L;
+
+  private UserCapacityService service(long max, long verified, long reserved) {
+    UserRepository repository = mock(UserRepository.class);
+    when(repository.countByEmailVerifiedAtIsNotNull()).thenReturn(verified);
+    when(repository.countByEmailVerifiedAtIsNullAndEmailVerificationSentAtAfter(any())).thenReturn(reserved);
+    return new UserCapacityService(repository, max, DAY_MS);
+  }
+
+  @Test
+  void reservedInvitationsTakeSeats() {
+    UserCapacityService service = service(10, 7, 2);
+    assertEquals(1, service.freeSeats());
+    assertTrue(service.hasFreeSeat());
+  }
+
+  @Test
+  void noSeatWhenVerifiedAndReservedFillTheLimit() {
+    assertFalse(service(10, 8, 2).hasFreeSeat());
+  }
+
+  @Test
+  void verifyingOnlyLooksAtVerifiedUsers() {
+    assertTrue(service(10, 9, 5).canVerify());
+    assertFalse(service(10, 10, 0).canVerify());
+  }
+
+  @Test
+  void zeroMeansNoLimit() {
+    UserCapacityService service = service(0, 5_000, 0);
+    assertTrue(service.hasFreeSeat());
+    assertTrue(service.canVerify());
+  }
+
+  @Test
+  void tellsWaitlistedFromInvited() {
+    User waiting = new User();
+    assertTrue(UserCapacityService.isWaitlisted(waiting));
+
+    User invited = new User();
+    invited.setEmailVerificationSentAt(LocalDateTime.now());
+    assertFalse(UserCapacityService.isWaitlisted(invited));
+    assertTrue(service(10, 0, 0).holdsReservation(invited));
+
+    invited.setEmailVerificationSentAt(LocalDateTime.now().minusDays(2));
+    assertFalse(service(10, 0, 0).holdsReservation(invited));
+  }
+}

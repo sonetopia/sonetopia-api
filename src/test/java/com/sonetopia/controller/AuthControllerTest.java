@@ -1180,6 +1180,9 @@ public class AuthControllerTest {
     user.setPassword(passwordEncoder.encode("test"));
     user.setStorageUsed(0L);
     user.setIsAdmin(false);
+    // Invited long ago and never answered. Without an email timestamp the user would count as
+    // waiting for a seat, which is a different state.
+    user.setEmailVerificationSentAt(LocalDateTime.now().minusDays(2));
     user.setCreatedAt(LocalDateTime.now());
     user.setUpdatedAt(LocalDateTime.now());
 

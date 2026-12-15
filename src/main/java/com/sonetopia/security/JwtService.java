@@ -25,6 +25,7 @@ public class JwtService {
   private static final String HMAC_ALGORITHM = "HmacSHA256";
   private static final String ACCESS_TOKEN_TYPE = "access";
   private static final String EMAIL_VERIFICATION_PURPOSE = "email_verification";
+  private static final String PASSWORD_RESET_PURPOSE = "password_reset";
   private static final String ENCODED_HEADER = base64UrlEncode(
     "{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8)
   );
@@ -40,6 +41,12 @@ public class JwtService {
   @Value("${spring.security.email-verification.expiration:86400000}")
   private long emailVerificationExpiration;
 
+  @Value("${spring.security.password-reset.expiration:3600000}")
+  private long passwordResetExpiration;
+
+  /** Who a password reset token is for, and which password it was issued against. */
+  public record PasswordResetClaims(UUID userId, String passwordFingerprint) {}
+
   public JwtService(ObjectMapper objectMapper) {
     this.objectMapper = objectMapper;
   }
@@ -52,7 +59,39 @@ public class JwtService {
     return generateToken(user, EMAIL_VERIFICATION_PURPOSE, emailVerificationExpiration);
   }
 
+  /**
+   * Single-use by construction: the token carries a fingerprint of the current password hash, so it
+   * stops working the moment the password changes.
+   */
+  public String generatePasswordResetToken(User user) {
+    return generateToken(user, PASSWORD_RESET_PURPOSE, passwordResetExpiration, passwordFingerprint(user));
+  }
+
+  public static String passwordFingerprint(User user) {
+    String password = user.getPassword() == null ? "" : user.getPassword();
+    try {
+      byte[] digest = MessageDigest.getInstance("SHA-256").digest(password.getBytes(StandardCharsets.UTF_8));
+      return base64UrlEncode(digest);
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is not available", e);
+    }
+  }
+
+  public PasswordResetClaims extractPasswordResetClaims(String token) {
+    Map<String, Object> claims = parseAndValidate(token);
+
+    if (!PASSWORD_RESET_PURPOSE.equals(claims.get("purpose")) || !(claims.get("pwd") instanceof String fingerprint)) {
+      throw new IllegalArgumentException("Invalid token purpose");
+    }
+
+    return new PasswordResetClaims(extractSubject(claims), fingerprint);
+  }
+
   private String generateToken(User user, String purpose, long expiresIn) {
+    return generateToken(user, purpose, expiresIn, null);
+  }
+
+  private String generateToken(User user, String purpose, long expiresIn, String passwordFingerprint) {
     Instant issuedAt = Instant.now();
 
     Map<String, Object> claims = new LinkedHashMap<>();
@@ -61,6 +100,9 @@ public class JwtService {
     claims.put("type", ACCESS_TOKEN_TYPE);
     if (purpose != null) {
       claims.put("purpose", purpose);
+    }
+    if (passwordFingerprint != null) {
+      claims.put("pwd", passwordFingerprint);
     }
     claims.put("iat", issuedAt.getEpochSecond());
     claims.put("exp", issuedAt.plusMillis(expiresIn).getEpochSecond());

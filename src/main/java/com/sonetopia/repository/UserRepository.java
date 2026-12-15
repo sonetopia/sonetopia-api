@@ -1,5 +1,7 @@
 package com.sonetopia.repository;
 
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -24,6 +26,15 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
   Optional<User> findByGithubId(String githubId);
 
   Optional<User> findByAppleId(String appleId);
+
+  List<User> findByEmailVerifiedAtIsNullAndCreatedAtBefore(LocalDateTime cutoff);
+
+  long countByEmailVerifiedAtIsNotNull();
+
+  long countByEmailVerifiedAtIsNullAndEmailVerificationSentAtAfter(LocalDateTime cutoff);
+
+  /** The waiting list, longest wait first. */
+  List<User> findByEmailVerifiedAtIsNullAndEmailVerificationSentAtIsNullOrderByCreatedAtAsc();
 
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select u from User u where u.id = :id")
