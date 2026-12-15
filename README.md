@@ -323,7 +323,7 @@ git pull origin main
 # Optional: keep the running jar so a bad release can be rolled back
 cp releases/sonetopia-api.jar releases/sonetopia-api.previous.jar
 
-install -o deploy -g deploy -m 644 target/sonetopia-api-0.0.1-SNAPSHOT.jar releases/sonetopia-api.jar
+install -o deploy -g deploy -m 644 target/sonetopia-api-1.0.0.jar releases/sonetopia-api.jar
 sudo systemctl restart sonetopia-api.service
 ```
 
