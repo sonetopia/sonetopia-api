@@ -75,7 +75,8 @@ Everything is configured through environment variables (see `src/main/resources/
 | `JWT_SECRET` | – | Secret for signing access tokens. Changing it invalidates every access token |
 | `CORS_ALLOWED_ORIGINS` | – | Comma-separated list of explicit origins (credentials are enabled, so no wildcard) |
 | `SERVER_PORT` | `8080` | HTTP port |
-| `USER_STORAGE_QUOTA_BYTES` | `1073741824` | Storage quota per user |
+| `USER_STORAGE_QUOTA_BYTES` | `1073741824` | Storage quota per user in bytes (audio, covers and lyrics files). Admins are unlimited. `262144000` = 250 MB |
+| `MAX_USERS` | `150` | Seats for registered users. `0` = no limit. A seat is taken by a **verified** user, and a verification email that is still valid reserves one, so abandoned sign-ups cost nothing. When there is no seat, sign-ups (password, Google, GitHub, Apple) are still saved but **wait**: no email is sent, and the API answers `403 "Registration is closed…"`. See [the waiting list](#the-waiting-list) |
 | `TEMP_AUDIO_TTL_MINUTES` | `60` | How long a fetched-but-unsaved audio is kept |
 | `MAX_FILE_SIZE` / `MAX_REQUEST_SIZE` | `100MB` / `105MB` | Upload limits (multipart uploads only, not URL import) |
 
@@ -102,6 +103,8 @@ Access tokens are JWTs sent as `Authorization: Bearer ...`. The refresh token li
 | `BREVO_SMTP_USERNAME`, `BREVO_SMTP_PASSWORD` | – | SMTP credentials |
 | `MAIL_FROM`, `MAIL_FROM_NAME`, `MAIL_LOGO_URL` | see properties | Sender details |
 | `EMAIL_VERIFICATION_URL` | `http://localhost:8080/api/auth/verify-email` | Link target in verification mails |
+| `PASSWORD_RESET_URL` | `http://localhost:5173/reset-password` | Page of the web app that asks for the new password; the reset mail links to it with `?token=` |
+| `PASSWORD_RESET_EXPIRATION` | `3600000` | Reset link lifetime in ms |
 | `EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS` | `60` | Minimum gap between resends |
 
 ### yt-dlp
@@ -133,14 +136,36 @@ Authentication is required everywhere except `/health`, `/api/auth/**`, `/api/v1
 | Area | Endpoints |
 |---|---|
 | Auth | `POST /api/auth/register`, `login`, `google`, `github`, `apple`, `refresh`, `logout`; `GET /api/auth/verify-email`; `POST /api/auth/resend-verification` |
+| Password | `POST /api/auth/forgot-password` (`email`), `POST /api/auth/reset-password` (`token`, `password`). The reset link is valid for one hour (`PASSWORD_RESET_EXPIRATION`, ms), works once, and signing out everywhere follows a reset. `forgot-password` answers the same for unknown emails and rate-limits per address with the verification-resend cooldown |
 | Me | `GET`, `PUT`, `DELETE /api/me`; `GET /api/me/storage` |
-| Audio | `POST /api/v1/audio` (multipart upload, or JSON to save a fetched audio); `GET /api/v1/audio`; `GET`, `PUT`, `DELETE /api/v1/audio/{id}`; `GET /api/v1/audio/{id}/cover` |
+| Audio | `POST /api/v1/audio` (multipart upload with optional `lyricsFile`, or JSON to save a fetched audio); `GET /api/v1/audio`; `GET`, `PUT`, `DELETE /api/v1/audio/{id}`; `GET`, `DELETE /api/v1/audio/{id}/cover` |
+| Lyrics | `PUT /api/v1/audio/{id}/lyrics` (pick an LRCLIB record, or "no lyrics"); `PUT` (multipart `lyricsFile`), `GET`, `DELETE /api/v1/audio/{id}/lyrics-file` (the user's own `.lrc` / `.txt`) |
 | Import | `GET /api/v1/audio/search`; `POST /api/v1/audio/fetch` |
 | Playlists | `POST`, `GET /api/v1/playlists`; `GET`, `PUT`, `DELETE /api/v1/playlists/{id}`; `GET /api/v1/playlists/{id}/audio`; `POST`, `DELETE /api/v1/playlists/{id}/audio/{audioId}`; `PUT /api/v1/playlists/{id}/audio/{audioId}/position/{newPosition}` |
 | Media | `GET /api/v1/media/audio`, `GET /api/v1/media/cover` (signed URLs, returned as `signedUrl` by `GET /api/v1/audio/{id}`) |
 | Misc | `GET /health` |
 
 The Swagger UI has the request and response schemas.
+
+## The waiting list
+
+With `MAX_USERS` set, verified users take the seats.
+
+- **Seat available:** sign-up works as before (verification email, then verified).
+- **No seat:** the account is saved without a verification email, and sign-up, sign-in and the Google/GitHub/Apple flows answer `403` with a message starting `Registration is closed`. The web app turns that into its support dialog. People on the list are the rows with `email_verified_at` and `email_verification_sent_at` both `NULL`.
+- **Making room:** raise `MAX_USERS` (or let seats free up), then run `--invite-waitlist`. It sends the verification email to the oldest entries, one per free seat. A valid email reserves its seat for 24 hours (`EMAIL_VERIFICATION_EXPIRATION`), so running the command twice never over-invites.
+- **Last check:** verifying re-checks the seats. If the seat was taken in the meantime, the person goes back on the list.
+
+The check is not atomic, so simultaneous verifications on the very last seat can overshoot by one or two.
+
+## Lyrics
+
+An audio's lyrics come from one of two places, checked in this order:
+
+1. **The user's own file** (`lyric_storage_key` on `audio`). A `.lrc` (synced, `[mm:ss.xx] text` per line) or `.txt` (plain) file, UTF-8, at most 256 KiB. It is stored as `users/{userId}/audio/{audioId}/lyrics.lrc`, counts toward the storage quota, and is deleted with the audio. `hasLyricsFile` and `lyricsFileVersion` in the audio response tell the client whether there is one and when it last changed.
+2. **An LRCLIB record** (`lrclib_id`). `lyrics_pinned` says whether the user chose it (or chose "no lyrics") or the client matched it automatically.
+
+The two are independent: removing the file brings back whatever `lrclib_id` says. The server never parses the lyrics; the client decides between synced and plain from the content.
 
 ## Importing audio from a URL
 
@@ -204,7 +229,11 @@ Admin commands are options passed to the application jar. They run once the app 
 | `--create-admin` | Prompts for name, username, email and password, then creates an admin user whose email is already verified |
 | `--promote-admin` | Prompts for a username and makes that existing user an admin. Does nothing if they already are |
 | `--sync-audio-urls` | Backfills the source URL of audios imported before it was stored (details below) |
-| `--dry-run` | Only valid with `--sync-audio-urls`: shows what would change without writing anything |
+| `--invite-waitlist` | Emails the people on the waiting list (oldest first), one per free seat, so they can verify and claim it. Run it after raising `MAX_USERS` or when seats open up |
+| `--limit=N` | Only with `--invite-waitlist`: invite at most N people |
+| `--cleanup-unverified-users` | Deletes users who were sent a verification email and never answered. Admins and people on the waiting list are never touched. Lists each user it deletes |
+| `--older-than-days=N` | Only with `--cleanup-unverified-users`: minimum age of the account (default `7`) |
+| `--dry-run` | With `--sync-audio-urls`, `--cleanup-unverified-users` or `--invite-waitlist`: shows what would change without writing anything |
 
 `--create-admin` and `--promote-admin` can be combined in one run. The password prompt is hidden when a real terminal is attached.
 
@@ -355,6 +384,9 @@ For reference, so they do not have to be looked up again:
 | `YT_DLP_TIMEOUT_SECONDS` | `900` |
 | `YT_DLP_MAX_DURATION_SECONDS` | `14400` (4 hours) |
 | `YT_DLP_MAX_FILESIZE_MIB` | `500` |
+| `USER_STORAGE_QUOTA_BYTES` | `262144000` (250 MB) |
+| `MAX_USERS` | `150` |
+| `PASSWORD_RESET_URL` | `https://<web app>/reset-password` |
 | nginx `proxy_read_timeout` | `960s` |
 | nginx `client_max_body_size` | `105m` |
 
