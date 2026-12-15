@@ -34,6 +34,9 @@ public class CreateAudioRequest {
   )
   private MultipartFile imageCover;
 
+  /** Optional .lrc / .txt file; checked when it is stored (size, extension, UTF-8 text). */
+  private MultipartFile lyricsFile;
+
   @NotBlank(message = "Title is required")
   @Size(max = 255, message = "Title must be less than or equal to 255 characters")
   private String title;

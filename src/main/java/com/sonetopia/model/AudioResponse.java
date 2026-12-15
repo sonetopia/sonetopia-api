@@ -43,4 +43,10 @@ public class AudioResponse {
   private Long lrclibId;
 
   private Boolean lyricsPinned;
+
+  /** True when the user uploaded a lyrics file; it takes precedence over {@code lrclibId}. */
+  private Boolean hasLyricsFile;
+
+  /** Changes every time the lyrics file is uploaded, replaced or removed. */
+  private Integer lyricsFileVersion;
 }

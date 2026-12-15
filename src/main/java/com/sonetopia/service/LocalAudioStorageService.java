@@ -1,6 +1,9 @@
 package com.sonetopia.service;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -14,6 +17,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -41,6 +45,8 @@ public class LocalAudioStorageService implements AudioStorageService {
   private static final String TEMP_DIRECTORY = "temp";
   private static final String TEMP_SOURCE_URL_FILE = "source-url.txt";
   private static final long MAX_COVER_BYTES = 1024L * 1024;
+  public static final long MAX_LYRICS_BYTES = 256L * 1024;
+  private static final Set<String> LYRICS_EXTENSIONS = Set.of("lrc", "txt");
 
   private final Path rootLocation;
 
@@ -105,6 +111,77 @@ public class LocalAudioStorageService implements AudioStorageService {
     }
 
     return storageKey;
+  }
+
+  /**
+   * Rejects anything that is not a small UTF-8 text file named *.lrc or *.txt. Call it before
+   * charging the quota or writing anything.
+   */
+  public void validateLyricsFile(MultipartFile lyricsFile) throws IOException {
+    if (lyricsFile == null || lyricsFile.isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lyrics file is empty");
+    }
+    if (lyricsFile.getSize() > MAX_LYRICS_BYTES) {
+      throw new ResponseStatusException(
+        HttpStatus.UNPROCESSABLE_CONTENT,
+        "Lyrics file must not exceed " + (MAX_LYRICS_BYTES / 1024) + " KiB"
+      );
+    }
+
+    String name = lyricsFile.getOriginalFilename();
+    String extension = name != null && name.contains(".")
+      ? name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)
+      : null;
+    if (extension == null || !LYRICS_EXTENSIONS.contains(extension)) {
+      throw new ResponseStatusException(
+        HttpStatus.UNPROCESSABLE_CONTENT,
+        "Lyrics file must be a .lrc or .txt file"
+      );
+    }
+
+    decodeLyrics(lyricsFile.getBytes());
+  }
+
+  /** Stores the lyrics file; always as lyrics.lrc, replacing the previous one. */
+  public String storeLyricsFile(UUID userId, UUID audioId, MultipartFile lyricsFile) throws IOException {
+    validateLyricsFile(lyricsFile);
+
+    String storageKey = "users/" + userId + "/audio/" + audioId + "/lyrics.lrc";
+    Path destination = resolveStorageKey(storageKey);
+
+    Files.createDirectories(destination.getParent());
+    try (var inputStream = lyricsFile.getInputStream()) {
+      Files.copy(inputStream, destination, StandardCopyOption.REPLACE_EXISTING);
+    } catch (Exception e) {
+      throw new IOException("Failed to store lyrics file", e);
+    }
+
+    return storageKey;
+  }
+
+  public String readLyricsFile(String storageKey) throws IOException {
+    return decodeLyrics(Files.readAllBytes(resolveStorageKey(storageKey)));
+  }
+
+  private String decodeLyrics(byte[] bytes) {
+    try {
+      String text = StandardCharsets.UTF_8
+        .newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+        .toString();
+      if (text.indexOf('\0') >= 0) {
+        throw new CharacterCodingException();
+      }
+      return text;
+    } catch (CharacterCodingException e) {
+      throw new ResponseStatusException(
+        HttpStatus.UNPROCESSABLE_CONTENT,
+        "Lyrics file must be UTF-8 text",
+        e
+      );
+    }
   }
 
   public Path createTempAudioDirectory(UUID userId, UUID tempId) throws IOException {

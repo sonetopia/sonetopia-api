@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.sonetopia.model.WebResponse;
 import com.sonetopia.entity.User;
@@ -24,6 +25,7 @@ import com.sonetopia.model.CreateAudioRequest;
 import com.sonetopia.model.CreateAudioFromTempRequest;
 import com.sonetopia.model.FetchAudioRequest;
 import com.sonetopia.model.FetchedAudioResponse;
+import com.sonetopia.model.LyricsFileResponse;
 import com.sonetopia.model.UpdateAudioRequest;
 import com.sonetopia.model.UpdateLyricsRequest;
 import com.sonetopia.model.SearchResponse;
@@ -84,6 +86,30 @@ public class AudioController {
   @PutMapping(path = "/api/v1/audio/{audioId}/lyrics", consumes = "application/json", produces = "application/json")
   public WebResponse<AudioResponse> updateLyrics(@AuthenticationPrincipal User user, @PathVariable("audioId") UUID audioId, @RequestBody UpdateLyricsRequest request) {
     AudioResponse audioResponse = audioService.updateLyrics(audioId, request, user);
+    return WebResponse.<AudioResponse>builder().data(audioResponse).build();
+  }
+
+  @DeleteMapping(path = "/api/v1/audio/{audioId}/cover", produces = "application/json")
+  public WebResponse<AudioResponse> removeCover(@AuthenticationPrincipal User user, @PathVariable("audioId") UUID audioId) {
+    AudioResponse audioResponse = audioService.removeCover(audioId, user);
+    return WebResponse.<AudioResponse>builder().data(audioResponse).build();
+  }
+
+  @PutMapping(path = "/api/v1/audio/{audioId}/lyrics-file", consumes = "multipart/form-data", produces = "application/json")
+  public WebResponse<AudioResponse> setLyricsFile(@AuthenticationPrincipal User user, @PathVariable("audioId") UUID audioId, @RequestParam("lyricsFile") MultipartFile lyricsFile) throws IOException {
+    AudioResponse audioResponse = audioService.setLyricsFile(audioId, lyricsFile, user);
+    return WebResponse.<AudioResponse>builder().data(audioResponse).build();
+  }
+
+  @GetMapping(path = "/api/v1/audio/{audioId}/lyrics-file", produces = "application/json")
+  public WebResponse<LyricsFileResponse> getLyricsFile(@AuthenticationPrincipal User user, @PathVariable("audioId") UUID audioId) throws IOException {
+    LyricsFileResponse lyricsFileResponse = audioService.getLyricsFile(audioId, user);
+    return WebResponse.<LyricsFileResponse>builder().data(lyricsFileResponse).build();
+  }
+
+  @DeleteMapping(path = "/api/v1/audio/{audioId}/lyrics-file", produces = "application/json")
+  public WebResponse<AudioResponse> removeLyricsFile(@AuthenticationPrincipal User user, @PathVariable("audioId") UUID audioId) {
+    AudioResponse audioResponse = audioService.removeLyricsFile(audioId, user);
     return WebResponse.<AudioResponse>builder().data(audioResponse).build();
   }
 
