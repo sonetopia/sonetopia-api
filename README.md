@@ -188,8 +188,8 @@ Authentication is required everywhere except `/health`, `/api/auth/**`, `/api/v1
 | Audio | `POST /api/v1/audio` (multipart upload with optional `lyricsFile`, or JSON to save a fetched audio); `GET /api/v1/audio`; `GET`, `PUT`, `DELETE /api/v1/audio/{id}`; `GET`, `DELETE /api/v1/audio/{id}/cover` |
 | Lyrics | `PUT /api/v1/audio/{id}/lyrics` (pick an LRCLIB record, or "no lyrics"); `PUT` (multipart `lyricsFile`), `GET`, `DELETE /api/v1/audio/{id}/lyrics-file` (the user's own `.lrc` / `.txt`) |
 | Import | `GET /api/v1/audio/search`; `POST /api/v1/audio/fetch` |
-| Playlists | `POST`, `GET /api/v1/playlists`; `GET`, `PUT`, `DELETE /api/v1/playlists/{id}`; `GET /api/v1/playlists/{id}/audio`; `POST`, `DELETE /api/v1/playlists/{id}/audio/{audioId}`; `PUT /api/v1/playlists/{id}/audio/{audioId}/position/{newPosition}` |
-| Media | `GET /api/v1/media/audio`, `GET /api/v1/media/cover` (signed URLs, returned as `signedUrl` by `GET /api/v1/audio/{id}`) |
+| Playlists | `POST`, `GET /api/v1/playlists`; `GET`, `PUT`, `DELETE /api/v1/playlists/{id}`; `GET`, `PUT` (multipart `imageCover`, up to 1 MB), `DELETE /api/v1/playlists/{id}/cover`; `GET /api/v1/playlists/{id}/audio`; `POST`, `DELETE /api/v1/playlists/{id}/audio/{audioId}`; `PUT /api/v1/playlists/{id}/audio/{audioId}/position/{newPosition}` |
+| Media | `GET /api/v1/media/audio`, `GET /api/v1/media/cover`, `GET /api/v1/media/playlist-cover` (signed URLs, returned as `signedUrl` by `GET /api/v1/audio/{id}`, `GET /api/v1/audio/{id}/cover` and `GET /api/v1/playlists/{id}/cover`) |
 | Misc | `GET /health` |
 
 The Swagger UI has the request and response schemas.

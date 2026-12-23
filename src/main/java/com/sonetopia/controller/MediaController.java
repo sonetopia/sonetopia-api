@@ -26,4 +26,9 @@ public class MediaController {
   public ResponseEntity<Resource> getImageCover(@RequestParam("id") UUID audioId, @RequestParam("expires") Long expires, @RequestParam("signature") String signature) {
     return mediaService.getImageCover(audioId, expires, signature);
   }
+
+  @GetMapping(path = "/api/v1/media/playlist-cover")
+  public ResponseEntity<Resource> getPlaylistCover(@RequestParam("id") UUID playlistId, @RequestParam("expires") Long expires, @RequestParam("signature") String signature) {
+    return mediaService.getPlaylistCover(playlistId, expires, signature);
+  }
 }

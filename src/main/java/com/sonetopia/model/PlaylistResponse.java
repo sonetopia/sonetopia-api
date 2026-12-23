@@ -18,6 +18,9 @@ public class PlaylistResponse {
 
   private String title;
 
+  /** Null when the playlist has no cover of its own. */
+  private Integer coverVersion;
+
   private LocalDateTime createdAt;
 
   private LocalDateTime updatedAt;

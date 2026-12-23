@@ -35,7 +35,19 @@ public class Playlist {
   private User user;
   
   private String title;
-  
+
+  @Column(name = "cover_storage_key")
+  private String coverStorageKey;
+
+  @Column(name = "cover_mime_type")
+  private String coverMimeType;
+
+  @Column(name = "cover_file_size")
+  private Long coverFileSize;
+
+  @Column(name = "cover_version")
+  private Integer coverVersion;
+
   @Column(name = "created_at")
   private LocalDateTime createdAt;
   

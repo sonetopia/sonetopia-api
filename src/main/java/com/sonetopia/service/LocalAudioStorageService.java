@@ -101,16 +101,28 @@ public class LocalAudioStorageService implements AudioStorageService {
 
     String extension = getExtension(imageCover.getOriginalFilename());
     String storageKey = "users/" + userId + "/audio/" + audioId + "/cover." + extension;
+    writeImageCover(storageKey, imageCover);
+
+    return storageKey;
+  }
+
+  public String storePlaylistCover(UUID userId, UUID playlistId, MultipartFile imageCover) throws IOException {
+    String extension = getExtension(imageCover.getOriginalFilename());
+    String storageKey = "users/" + userId + "/playlists/" + playlistId + "." + extension;
+    writeImageCover(storageKey, imageCover);
+
+    return storageKey;
+  }
+
+  private void writeImageCover(String storageKey, MultipartFile imageCover) throws IOException {
     Path destination = resolveStorageKey(storageKey);
-    
+
     Files.createDirectories(destination.getParent());
     try (var inputStream = imageCover.getInputStream()) {
       Files.copy(inputStream, destination, StandardCopyOption.REPLACE_EXISTING);
     } catch (Exception e) {
       throw new IOException("Failed to store image cover", e);
     }
-
-    return storageKey;
   }
 
   /**
@@ -347,21 +359,24 @@ public class LocalAudioStorageService implements AudioStorageService {
 
   @Override
   public String createSignedUrl(UUID id, String type, Duration expiration) {
-    if (!type.equals("audio") && !type.equals("cover")) {
-      throw new IllegalArgumentException("Invalid type. Must be 'audio' or 'cover'.");
+    String basePath = switch (type) {
+      case "audio" -> "/api/v1/media/audio";
+      case "cover" -> "/api/v1/media/cover";
+      case "playlist-cover" -> "/api/v1/media/playlist-cover";
+      default -> throw new IllegalArgumentException("Invalid type. Must be 'audio', 'cover' or 'playlist-cover'.");
+    };
+
+    if (!type.equals("playlist-cover") && !audioRepository.existsById(id)) {
+      throw new RuntimeException("Audio not found");
     }
 
-    Audio audio = audioRepository.findById(id).orElseThrow(() -> new RuntimeException("Audio not found"));
-    
     Long expirationTime = Instant.now().plus(expiration).getEpochSecond();
 
     String payload = id + ":" + type + ":" + expirationTime;
     String signature = generateSignature(payload);
 
-    String basePath = type.equals("audio") ? "/api/v1/media/audio" : "/api/v1/media/cover";
-
     return UriComponentsBuilder.fromPath(basePath)
-        .queryParam("id", audio.getId())
+        .queryParam("id", id)
         .queryParam("expires", expirationTime)
         .queryParam("signature", signature)
         .build()
