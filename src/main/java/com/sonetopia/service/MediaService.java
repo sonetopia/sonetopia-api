@@ -1,9 +1,13 @@
 package com.sonetopia.service;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +34,9 @@ public class MediaService {
   @Autowired
   private LocalAudioStorageService localAudioStorageService;
 
+  @Autowired
+  private Mp3ConversionService mp3ConversionService;
+
   @Transactional(readOnly = true)
   public ResponseEntity<Resource> getAudio(@RequestParam("id") UUID audioId, @RequestParam("expires") Long expires, @RequestParam("signature") String signature) {
     Audio audio = audioRepository.findById(audioId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
@@ -48,6 +55,31 @@ public class MediaService {
       
     } catch (IOException e) {
       throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to stream audio", e);
+    }
+  }
+
+  /**
+   * The audio as an MP3, for devices that play nothing else. Converted on request and never kept.
+   * Not transactional: a conversion takes seconds and must not hold a database connection meanwhile.
+   */
+  public ResponseEntity<Resource> getAudioAsMp3(UUID audioId, Long expires, String signature) {
+    if (!localAudioStorageService.validateSignedUrl(audioId, "audio", expires, signature)) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
+    }
+
+    Audio audio = audioRepository.findById(audioId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    if (AudioFormats.MP3.equals(audio.getMimeType())) {
+      return getAudio(audioId, expires, signature);
+    }
+
+    try {
+      Path mp3 = mp3ConversionService.convert(localAudioStorageService.resolveStorageKey(audio.getStorageKey()));
+      return ResponseEntity.ok()
+          .header(HttpHeaders.CONTENT_TYPE, AudioFormats.MP3)
+          .contentLength(Files.size(mp3))
+          .body(new InputStreamResource(Files.newInputStream(mp3, StandardOpenOption.DELETE_ON_CLOSE)));
+    } catch (IOException e) {
+      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to convert audio", e);
     }
   }
 

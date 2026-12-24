@@ -27,7 +27,7 @@ Backend for Sonetopia, a personal music library: upload audio, import it from a 
 | JDK 25 | The Maven wrapper (`mvnw`) downloads Maven itself |
 | PostgreSQL | Flyway creates and migrates the schema on startup |
 | yt-dlp | Needed for search and URL import |
-| ffmpeg | Needed by yt-dlp to convert downloads to mp3 |
+| ffmpeg | Needed by yt-dlp to store downloads as M4A, and to turn an audio into an MP3 when someone downloads it as one |
 
 ## Getting started
 
@@ -128,6 +128,14 @@ Access tokens are JWTs sent as `Authorization: Bearer ...`. The refresh token li
 
 Imports are stored as M4A. YouTube already serves AAC, so the stream is kept as it is instead of being compressed a second time, at about 58 MB per hour of audio. A source that only has MP3 stays MP3, and anything else is converted to AAC at 192 kbps.
 
+### ffmpeg
+
+| Variable | Default | Description |
+|---|---|---|
+| `FFMPEG_PATH` | `ffmpeg` | Executable that converts an audio to MP3 for download |
+
+yt-dlp finds ffmpeg on its own, through `PATH`. A conversion takes a few seconds per song, at most two run at a time, and the MP3 is not kept.
+
 ## Tests
 
 The tests need a local PostgreSQL with a database named `sonetopia` and the credentials from `src/test/resources/application.properties` (`postgres` / `password`). They use their own schema, `sonetopia_test`, which Flyway creates and the tests wipe.
@@ -189,7 +197,7 @@ Authentication is required everywhere except `/health`, `/api/auth/**`, `/api/v1
 | Lyrics | `PUT /api/v1/audio/{id}/lyrics` (pick an LRCLIB record, or "no lyrics"); `PUT` (multipart `lyricsFile`), `GET`, `DELETE /api/v1/audio/{id}/lyrics-file` (the user's own `.lrc` / `.txt`) |
 | Import | `GET /api/v1/audio/search`; `POST /api/v1/audio/fetch` |
 | Playlists | `POST`, `GET /api/v1/playlists`; `GET`, `PUT`, `DELETE /api/v1/playlists/{id}`; `GET`, `PUT` (multipart `imageCover`, up to 1 MB), `DELETE /api/v1/playlists/{id}/cover`; `GET /api/v1/playlists/{id}/audio`; `POST`, `DELETE /api/v1/playlists/{id}/audio/{audioId}`; `PUT /api/v1/playlists/{id}/audio/{audioId}/position/{newPosition}` |
-| Media | `GET /api/v1/media/audio`, `GET /api/v1/media/cover`, `GET /api/v1/media/playlist-cover` (signed URLs, returned as `signedUrl` by `GET /api/v1/audio/{id}`, `GET /api/v1/audio/{id}/cover` and `GET /api/v1/playlists/{id}/cover`) |
+| Media | `GET /api/v1/media/audio`, `GET /api/v1/media/cover`, `GET /api/v1/media/playlist-cover` (signed URLs, returned as `signedUrl` by `GET /api/v1/audio/{id}`, `GET /api/v1/audio/{id}/cover` and `GET /api/v1/playlists/{id}/cover`). Add `&format=mp3` to an audio URL to get it converted to MP3 |
 | Misc | `GET /health` |
 
 The Swagger UI has the request and response schemas.

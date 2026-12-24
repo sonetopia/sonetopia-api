@@ -18,7 +18,15 @@ public class MediaController {
   private MediaService mediaService;
 
   @GetMapping(path = "/api/v1/media/audio")
-  public ResponseEntity<Resource> getAudio(@RequestParam("id") UUID audioId, @RequestParam("expires") Long expires, @RequestParam("signature") String signature) {
+  public ResponseEntity<Resource> getAudio(
+      @RequestParam("id") UUID audioId,
+      @RequestParam("expires") Long expires,
+      @RequestParam("signature") String signature,
+      @RequestParam(name = "format", required = false) String format
+  ) {
+    if ("mp3".equals(format)) {
+      return mediaService.getAudioAsMp3(audioId, expires, signature);
+    }
     return mediaService.getAudio(audioId, expires, signature);
   }
 

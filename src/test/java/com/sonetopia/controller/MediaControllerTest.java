@@ -16,11 +16,13 @@ import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequ
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.sonetopia.model.AuthResponse;
 import com.sonetopia.model.LoginRequest;
@@ -126,6 +128,48 @@ public class MediaControllerTest {
               });
           });
       });
+  }
+
+  @Test
+  void testGetAudioMediaAsMp3() throws Exception {
+    assumeTrue(ffmpegIsInstalled(), "ffmpeg is not installed");
+
+    MockMultipartFile audioFile;
+    try (InputStream inputStream = new ClassPathResource("audio/tone.m4a").getInputStream()) {
+      audioFile = new MockMultipartFile("audioFile", "tone.m4a", "audio/mp4", inputStream);
+    }
+    String created = perform(multipart("/api/v1/audio").file(audioFile).param("title", "Tone"))
+      .andExpect(status().isOk())
+      .andReturn().getResponse().getContentAsString();
+    UUID audioId = objectMapper.readValue(created, new TypeReference<WebResponse<AudioResponse>>() {}).getData().getId();
+    String json = perform(get("/api/v1/audio/" + audioId)).andReturn().getResponse().getContentAsString();
+    String signedUrl = objectMapper.readValue(json, new TypeReference<WebResponse<AudioResponse>>() {}).getData().getSignedUrl();
+
+    var original = mockMvc.perform(get(signedUrl)).andExpect(status().isOk()).andReturn().getResponse();
+    assertEquals("audio/mp4", original.getContentType());
+
+    var response = mockMvc.perform(get(signedUrl + "&format=mp3")).andExpect(status().isOk()).andReturn().getResponse();
+    assertEquals("audio/mpeg", response.getContentType());
+    byte[] mp3 = response.getContentAsByteArray();
+    assertEquals(mp3.length, response.getContentLength());
+    assertEquals("ID3", new String(mp3, 0, 3));
+    // Version 2.3 tags; many older players cannot read 2.4.
+    assertEquals(3, mp3[3]);
+
+    mockMvc.perform(get(signedUrl.replaceAll("signature=.*", "signature=wrong") + "&format=mp3"))
+      .andExpect(status().isUnauthorized());
+  }
+
+  private static boolean ffmpegIsInstalled() throws InterruptedException {
+    try {
+      return new ProcessBuilder("ffmpeg", "-version")
+        .redirectErrorStream(true)
+        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        .start()
+        .waitFor() == 0;
+    } catch (IOException exception) {
+      return false;
+    }
   }
 
   @Test
