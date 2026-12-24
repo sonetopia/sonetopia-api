@@ -123,10 +123,10 @@ Access tokens are JWTs sent as `Authorization: Bearer ...`. The refresh token li
 | `YT_DLP_PATH` | `yt-dlp` | Executable to run |
 | `YT_DLP_COOKIES_PATH` | – | Cookies file, helps against YouTube bot checks |
 | `YT_DLP_TIMEOUT_SECONDS` | `180` | Max time for one download. Keep the reverse proxy timeout above this |
-| `YT_DLP_MAX_FILESIZE_MIB` | `100` | Max size, applied to the source stream and to the resulting mp3 |
+| `YT_DLP_MAX_FILESIZE_MIB` | `100` | Max size, applied to the source stream and to the resulting file |
 | `YT_DLP_MAX_DURATION_SECONDS` | `0` | Max duration, `0` means unlimited. Rejects long videos before downloading anything |
 
-As a rule of thumb the mp3 output (VBR quality 0) is about 110 MB per hour of audio.
+Imports are stored as M4A. YouTube already serves AAC, so the stream is kept as it is instead of being compressed a second time, at about 58 MB per hour of audio. A source that only has MP3 stays MP3, and anything else is converted to AAC at 192 kbps.
 
 ## Tests
 

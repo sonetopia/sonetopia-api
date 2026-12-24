@@ -77,11 +77,15 @@ public class YtDlpService {
     command.add("--no-playlist");
     command.add("--no-progress");
     // Warnings stay on: they explain failures such as expired cookies or a broken JS challenge solver.
+    // Prefer a stream that is AAC already: it is stored as it is, without compressing it a second time.
+    command.add("-f");
+    command.add("ba[acodec^=mp4a.40.2]/ba/b");
     command.add("-x");
     command.add("--audio-format");
-    command.add("mp3");
+    command.add("mp3>mp3/m4a");
+    // Only used when the source has neither AAC nor MP3.
     command.add("--audio-quality");
-    command.add("0");
+    command.add("192K");
     command.add("--max-filesize");
     command.add(maxFilesizeMib + "M");
     if (maxDurationSeconds > 0) {
@@ -148,7 +152,7 @@ public class YtDlpService {
     try (Stream<Path> files = Files.list(destinationDirectory)) {
       audioFile = files
         .filter(Files::isRegularFile)
-        .filter(YtDlpService::isAudioFile)
+        .filter(AudioFormats::isAudioFile)
         .findFirst()
         .orElse(null);
     }
@@ -368,11 +372,6 @@ public class YtDlpService {
       return null;
     }
     return output.join();
-  }
-
-  private static boolean isAudioFile(Path file) {
-    String filename = file.getFileName().toString().toLowerCase(Locale.ROOT);
-    return filename.endsWith(".mp3") || filename.endsWith(".wav") || filename.endsWith(".ogg");
   }
 
   private void validateUrl(String url) {

@@ -20,8 +20,8 @@ public class UpdateAudioRequest {
   
   @ValidAudio(
     maxSize = 100 * 1024 * 1024, // 100 MB
-    allowedMimeTypes = {"audio/mpeg", "audio/wav", "audio/ogg"},
-    allowedExtensions = {"mp3", "wav", "ogg"}
+    allowedMimeTypes = {"audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/m4a", "audio/wav", "audio/ogg"},
+    allowedExtensions = {"mp3", "m4a", "wav", "ogg"}
   )
   private MultipartFile audioFile;
 

@@ -106,7 +106,6 @@ public class AudioService {
     audio.setCreatedAt(LocalDateTime.now());
     audio.setUpdatedAt(LocalDateTime.now());
 
-    audio.setMimeType(audioFile.getContentType());
     audio.setFileSize(audioFile.getSize());
 
     try {
@@ -118,6 +117,8 @@ public class AudioService {
       audio.setStorageKey(audioStorageKey);
 
       Path audioPath = localAudioStorageService.resolveStorageKey(audioStorageKey);
+      // Browsers name the same format differently (audio/x-m4a, audio/mp4), so the extension decides.
+      audio.setMimeType(AudioFormats.mimeTypeFor(audioPath));
       audio.setDuration(audioMetadataService.getDurationInSeconds(audioPath));
   
       if (imageCover != null && !imageCover.isEmpty()) {
@@ -193,7 +194,7 @@ public class AudioService {
         .album(metadata.album())
         .year(metadata.year())
         .duration(metadata.duration())
-        .mimeType(mimeTypeFor(audioPath))
+        .mimeType(AudioFormats.mimeTypeFor(audioPath))
         .fileSize(Files.size(audioPath))
         .coverMimeType(thumbnailPath == null ? null : coverMimeTypeFor(thumbnailPath))
         .coverFileSize(thumbnailPath == null ? null : Files.size(thumbnailPath))
@@ -224,7 +225,7 @@ public class AudioService {
     audio.setYear(request.getYear());
     audio.setCreatedAt(LocalDateTime.now());
     audio.setUpdatedAt(LocalDateTime.now());
-    audio.setMimeType(mimeTypeFor(tempAudioPath));
+    audio.setMimeType(AudioFormats.mimeTypeFor(tempAudioPath));
     audio.setFileSize(audioSize);
     audio.setSourceUrl(
       localAudioStorageService
@@ -269,20 +270,6 @@ public class AudioService {
 
       throw exception;
     }
-  }
-
-  private String mimeTypeFor(Path audioPath) {
-    String filename = audioPath.getFileName().toString().toLowerCase(Locale.ROOT);
-    if (filename.endsWith(".mp3")) {
-      return "audio/mpeg";
-    }
-    if (filename.endsWith(".wav")) {
-      return "audio/wav";
-    }
-    if (filename.endsWith(".ogg")) {
-      return "audio/ogg";
-    }
-    return "application/octet-stream";
   }
 
   private String coverMimeTypeFor(Path coverPath) {

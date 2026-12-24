@@ -26,6 +26,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.jaudiotagger.audio.AudioFile;
 import org.jaudiotagger.audio.AudioFileIO;
+import org.jaudiotagger.audio.mp4.EncoderType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
@@ -79,6 +80,14 @@ public class LocalAudioStorageService implements AudioStorageService {
       if (parsedAudio.getAudioHeader() == null) {
         throw new IOException("Invalid or unsupported audio file");
       }
+      // An .m4a can also hold Apple Lossless or a protected track, which most browsers cannot play.
+      if (extension.equals("m4a")
+          && !EncoderType.AAC.getDescription().equals(parsedAudio.getAudioHeader().getEncodingType())) {
+        throw new ResponseStatusException(
+          HttpStatus.UNPROCESSABLE_CONTENT,
+          "Only M4A files with AAC audio are supported, not Apple Lossless or protected ones"
+        );
+      }
     } catch (Exception e) {
       try {
         Files.deleteIfExists(destination);
@@ -86,6 +95,9 @@ public class LocalAudioStorageService implements AudioStorageService {
         e.addSuppressed(cleanupException);
       }
 
+      if (e instanceof ResponseStatusException rejection) {
+        throw rejection;
+      }
       throw new ResponseStatusException(
         HttpStatus.UNPROCESSABLE_CONTENT,
         "Invalid or unsupported audio file",
@@ -234,7 +246,7 @@ public class LocalAudioStorageService implements AudioStorageService {
     try (Stream<Path> files = Files.list(directory)) {
       return files
         .filter(Files::isRegularFile)
-        .filter(LocalAudioStorageService::isAudioFile)
+        .filter(AudioFormats::isAudioFile)
         .findFirst()
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Temporary audio not found"));
     } catch (IOException exception) {
@@ -259,7 +271,17 @@ public class LocalAudioStorageService implements AudioStorageService {
   }
 
   public PromotedAudio promoteTempAudio(UUID userId, UUID audioId, UUID tempId) throws IOException {
-    Path source = resolveTempAudio(userId, tempId);
+    String storageKey = moveIntoLibrary(userId, audioId, resolveTempAudio(userId, tempId));
+
+    String coverStorageKey = promoteTempThumbnail(userId, audioId, tempId);
+
+    deleteTempDirectory(userId, tempId);
+
+    return new PromotedAudio(storageKey, coverStorageKey);
+  }
+
+  /** Moves an audio file to its place in the library and returns its storage key. */
+  public String moveIntoLibrary(UUID userId, UUID audioId, Path source) throws IOException {
     String extension = getExtension(source.getFileName().toString());
     String storageKey = "users/" + userId + "/audio/" + audioId + "/audio." + extension;
     Path destination = resolveStorageKey(storageKey);
@@ -267,11 +289,7 @@ public class LocalAudioStorageService implements AudioStorageService {
     Files.createDirectories(destination.getParent());
     Files.move(source, destination, StandardCopyOption.REPLACE_EXISTING);
 
-    String coverStorageKey = promoteTempThumbnail(userId, audioId, tempId);
-
-    deleteTempDirectory(userId, tempId);
-
-    return new PromotedAudio(storageKey, coverStorageKey);
+    return storageKey;
   }
 
   public record PromotedAudio(String audioStorageKey, String coverStorageKey) {}
@@ -449,11 +467,6 @@ public class LocalAudioStorageService implements AudioStorageService {
     } catch (IOException exception) {
       return false;
     }
-  }
-
-  private static boolean isAudioFile(Path file) {
-    String filename = file.getFileName().toString().toLowerCase(Locale.ROOT);
-    return filename.endsWith(".mp3") || filename.endsWith(".wav") || filename.endsWith(".ogg");
   }
 
   private static boolean isImageFile(Path file) {

@@ -239,6 +239,47 @@ public class AudioControllerTest {
   }
 
   @Test
+  void testCreateAudioStoresM4aUnderOneMimeType() throws Exception {
+    // Chrome and Safari call it audio/x-m4a, Firefox audio/mp4.
+    String responseJson = perform(
+      multipart("/api/v1/audio")
+        .file(m4aFile("tone.m4a"))
+        .param("title", "Test Audio")
+      ).andExpect(status().isOk())
+      .andReturn()
+      .getResponse()
+      .getContentAsString();
+
+    WebResponse<AudioResponse> webResponse = objectMapper.readValue(responseJson, new TypeReference<WebResponse<AudioResponse>>() {});
+
+    assertEquals("audio/mp4", webResponse.getData().getMimeType());
+    assertEquals(3, webResponse.getData().getDuration());
+  }
+
+  @Test
+  void testCreateAudioRejectsLosslessM4a() throws Exception {
+    String responseJson = perform(
+      multipart("/api/v1/audio")
+        .file(m4aFile("lossless.m4a"))
+        .param("title", "Test Audio")
+      ).andExpect(status().isUnprocessableContent())
+      .andReturn()
+      .getResponse()
+      .getContentAsString();
+
+    WebResponse<AudioResponse> webResponse = objectMapper.readValue(responseJson, new TypeReference<WebResponse<AudioResponse>>() {});
+
+    assertTrue(webResponse.getErrors().contains("Apple Lossless"));
+    assertTrue(audioRepository.findAll().isEmpty());
+  }
+
+  private MockMultipartFile m4aFile(String name) throws Exception {
+    try (InputStream inputStream = new ClassPathResource("audio/" + name).getInputStream()) {
+      return new MockMultipartFile("audioFile", name, "audio/x-m4a", inputStream);
+    }
+  }
+
+  @Test
   void testCreateAudioFromTempSuccess() throws Exception {
     User user = userRepository.findByUsername("test").orElseThrow();
     UUID tempId = UUID.randomUUID();
