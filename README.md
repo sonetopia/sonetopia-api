@@ -285,10 +285,11 @@ Admin commands are options passed to the application jar. They run once the app 
 | `--promote-admin` | Prompts for a username and makes that existing user an admin. Does nothing if they already are |
 | `--sync-audio-urls` | Backfills the source URL of audios imported before it was stored (details below) |
 | `--invite-waitlist` | Emails the people on the waiting list (oldest first), one per free seat, so they can verify and claim it. Run it after raising `MAX_USERS` or when seats open up |
-| `--limit=N` | Only with `--invite-waitlist`: invite at most N people |
+| `--reformat-audio` | Replaces the MP3s of audios imported from YouTube with the original M4A, which is about half the size (details below) |
+| `--limit=N` | With `--invite-waitlist`: invite at most N people. With `--reformat-audio`: try at most N audios |
 | `--cleanup-unverified-users` | Deletes users who were sent a verification email and never answered. Admins and people on the waiting list are never touched. Lists each user it deletes |
 | `--older-than-days=N` | Only with `--cleanup-unverified-users`: minimum age of the account (default `7`) |
-| `--dry-run` | With `--sync-audio-urls`, `--cleanup-unverified-users` or `--invite-waitlist`: shows what would change without writing anything |
+| `--dry-run` | With `--sync-audio-urls`, `--reformat-audio`, `--cleanup-unverified-users` or `--invite-waitlist`: shows what would change without writing anything |
 
 `--create-admin` and `--promote-admin` can be combined in one run. The password prompt is hidden when a real terminal is attached.
 
@@ -367,7 +368,7 @@ unzip -l /opt/sonetopia-api/releases/sonetopia-api.jar | grep -c SyncAudioUrlsRu
 
 ### Syncing source URLs of existing audios
 
-New imports save their URL automatically. For audios imported earlier, `--sync-audio-urls` reads the URL that yt-dlp embedded in the mp3 tags (`purl`, falling back to `comment`) and stores it, so search can mark them as already in the library.
+New imports save their URL automatically. For audios imported earlier, `--sync-audio-urls` reads the URL that yt-dlp embedded in the file's tags (`purl`, falling back to `comment`) and stores it, so search can mark them as already in the library.
 
 Use the `systemd-run` form from the previous section, with these options in place of `--create-admin`:
 
@@ -390,6 +391,76 @@ The output lists one line per audio:
 | `!` | The file could not be read |
 
 It only touches audios that have no URL yet, so it is safe to run again. Only a tag that is exactly one URL is used; free-text comments on uploaded files are ignored.
+
+### Reformatting YouTube imports to M4A
+
+Imports used to be converted to MP3, which made them about twice as large without sounding better. `--reformat-audio` fetches the original M4A of each one from YouTube again and replaces the MP3 with it. Nothing is converted, so no quality is lost. Files people uploaded themselves and imports from other sites are never touched.
+
+This has to be done once, after deploying the first version that stores M4A. Pick a quiet moment: someone who is listening to an audio while it is replaced may have to start it again.
+
+**1. Back up.** The old MP3s are deleted, so keep a way back. Look up the database name and the storage directory first:
+
+```bash
+sudo grep -E '^(DB_URL|AUDIO_STORAGE_PATH)=' /etc/sonetopia-api.env
+```
+
+Then fill them in. `cp -al` makes hard links: it takes no extra space, and the MP3s stay in the backup after the command deletes them. The backup has to be on the same disk as the storage directory.
+
+```bash
+DB=<database name>
+STORAGE=<storage directory, without a slash at the end>
+
+sudo -u postgres pg_dump -Fc "$DB" > ~/before-m4a.dump
+sudo cp -al "$STORAGE/users" "$STORAGE-before-m4a"
+```
+
+**2. Deploy the API, then the web app right after it.** See [Deploy a new version](#deploy-a-new-version). An older web app saves a downloaded M4A under a name that ends in `.mp3`.
+
+**3. Define a shortcut** for the `systemd-run` form from [Running a command on the server](#running-a-command-on-the-server). It lasts until you close the terminal:
+
+```bash
+sonetopia() {
+  sudo systemd-run --pty --wait --collect --uid=deploy --working-directory=/opt/sonetopia-api \
+    -p EnvironmentFile=/etc/sonetopia-api.env \
+    java -jar releases/sonetopia-api.jar --server.port=0 "$@"
+}
+```
+
+**4. Run these in order.** Stop each one with `Ctrl+C` once it prints its result (`Updated ...` or `Done.`):
+
+```bash
+sonetopia --sync-audio-urls              # make sure older imports have their URL
+sonetopia --reformat-audio --dry-run     # see what would be fetched
+sonetopia --reformat-audio --limit=3     # try three, then play and download them in the app
+sonetopia --reformat-audio               # do the rest
+```
+
+The output lists one line per audio:
+
+| Prefix | Meaning |
+|---|---|
+| `+` | Replaced, with the old and the new size |
+| `-` | Kept, because the original is not smaller |
+| `!` | Kept, because something went wrong: the video is gone, or the download has another length than the stored audio |
+
+- The MP3 is only deleted once the new file is in place and the database points at it, so it is safe to stop the command and run it again. Audios that are already M4A are skipped.
+- The saved space is given back to each user's quota. Titles, covers, lyrics and playlists stay as they are.
+- It stops after five failures in a row, which usually means that YouTube refuses the server. Update yt-dlp or its cookies, then run it again.
+
+**5. Remove the backup** when everything has worked for a few days. The disk space only comes back at this point:
+
+```bash
+sudo rm -r "$STORAGE-before-m4a" ~/before-m4a.dump
+```
+
+**If it has to be undone**, restore both parts of the backup. Everything people saved after the backup is lost:
+
+```bash
+sudo systemctl stop sonetopia-api.service
+sudo -u postgres pg_restore --clean --if-exists -d "$DB" < ~/before-m4a.dump
+sudo cp -a "$STORAGE-before-m4a/." "$STORAGE/users/"
+sudo systemctl start sonetopia-api.service
+```
 
 ## Deployment
 

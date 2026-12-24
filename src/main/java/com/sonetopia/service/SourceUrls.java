@@ -11,6 +11,8 @@ import java.util.regex.Pattern;
 public final class SourceUrls {
 
   public static final int MAX_LENGTH = 2048;
+  /** What the canonical URL of every YouTube and YouTube Music track starts with. */
+  public static final String YOUTUBE_WATCH_URL = "https://www.youtube.com/watch?v=";
 
   private static final Pattern YOUTUBE_ID = Pattern.compile("[\\w-]{11}");
   private static final String[] YOUTUBE_ID_PATH_PREFIXES = {"/shorts/", "/embed/", "/live/", "/v/"};
@@ -45,7 +47,7 @@ public final class SourceUrls {
 
     String youtubeId = youtubeVideoId(host, uri);
     if (youtubeId != null) {
-      return "https://www.youtube.com/watch?v=" + youtubeId;
+      return YOUTUBE_WATCH_URL + youtubeId;
     }
 
     StringBuilder canonical = new StringBuilder("https://").append(host);

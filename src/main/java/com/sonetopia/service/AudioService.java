@@ -272,6 +272,31 @@ public class AudioService {
     }
   }
 
+  /**
+   * Points an audio at a smaller file with the same recording and gives the saved space back to its owner.
+   * Returns {@code false}, changing nothing, when the audio was deleted or got another file in the meantime.
+   * Leaves updated_at alone: nothing the user entered has changed.
+   */
+  @Transactional(rollbackFor = {IOException.class, RuntimeException.class})
+  public boolean replaceFile(UUID audioId, String oldStorageKey, String newStorageKey) throws IOException {
+    Audio audio = audioRepository.findById(audioId).orElse(null);
+    if (audio == null || !audio.getStorageKey().equals(oldStorageKey)) {
+      return false;
+    }
+
+    Path file = localAudioStorageService.resolveStorageKey(newStorageKey);
+    long size = Files.size(file);
+    storageQuotaService.removeUsage(audio.getUser(), audio.getFileSize() - size);
+
+    audio.setStorageKey(newStorageKey);
+    audio.setMimeType(AudioFormats.mimeTypeFor(file));
+    audio.setFileSize(size);
+    audio.setDuration(audioMetadataService.getDurationInSeconds(file));
+    audioRepository.save(audio);
+
+    return true;
+  }
+
   private String coverMimeTypeFor(Path coverPath) {
     String filename = coverPath.getFileName().toString().toLowerCase(Locale.ROOT);
     if (filename.endsWith(".png")) {

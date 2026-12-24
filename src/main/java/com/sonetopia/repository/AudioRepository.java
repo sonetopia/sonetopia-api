@@ -20,4 +20,6 @@ public interface AudioRepository extends JpaRepository<Audio, UUID>, JpaSpecific
   List<Audio> findByUserAndSourceUrlIn(User user, Collection<String> sourceUrls);
 
   List<Audio> findBySourceUrlIsNull();
+
+  List<Audio> findBySourceUrlStartingWithAndMimeTypeNotOrderByCreatedAtAsc(String prefix, String mimeType);
 }

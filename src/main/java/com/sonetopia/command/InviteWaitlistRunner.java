@@ -92,7 +92,7 @@ public class InviteWaitlistRunner implements ApplicationRunner {
         + (waiting.size() - invited) + ". You can stop the app with Ctrl+C.");
   }
 
-  private long readLimit(ApplicationArguments args) {
+  static long readLimit(ApplicationArguments args) {
     List<String> values = args.getOptionValues(LIMIT_OPTION);
     if (values == null || values.isEmpty()) {
       return Long.MAX_VALUE;
