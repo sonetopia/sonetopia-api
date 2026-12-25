@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,8 +28,7 @@ public class AudioMetadataService {
 
   public int getDurationInSeconds(Path audioPath) throws IOException {
     try {
-      AudioFile audioFile = AudioFileIO.read(audioPath.toFile());
-      return audioFile.getAudioHeader().getTrackLength();
+      return durationOf(AudioFileIO.read(audioPath.toFile()));
     } catch (Exception e) {
       throw new IOException("Failed to read audio duration", e);
     }
@@ -44,11 +44,39 @@ public class AudioMetadataService {
         tagValue(tag, FieldKey.ARTIST),
         tagValue(tag, FieldKey.ALBUM),
         parseYear(tagValue(tag, FieldKey.YEAR)),
-        audioFile.getAudioHeader() != null ? audioFile.getAudioHeader().getTrackLength() : null
+        audioFile.getAudioHeader() != null ? durationOf(audioFile) : null
       );
     } catch (Exception e) {
       throw new IOException("Failed to read audio metadata", e);
     }
+  }
+
+  /** Whether this is an MP3 that does not say how long it is, so that players have to guess. */
+  public boolean isDurationMissing(Path audioPath) throws IOException {
+    return isMp3(audioPath) && Mp3Duration.isMissingIn(audioPath);
+  }
+
+  /**
+   * Writes the length into an MP3 that does not say it, which adds about 200 bytes and changes nothing else.
+   * Returns whether it was needed.
+   */
+  public boolean writeMissingDuration(Path audioPath) throws IOException {
+    return isMp3(audioPath) && Mp3Duration.writeInto(audioPath);
+  }
+
+  private static boolean isMp3(Path audioPath) {
+    return AudioFormats.MP3.equals(AudioFormats.mimeTypeFor(audioPath));
+  }
+
+  private static int durationOf(AudioFile audioFile) throws IOException {
+    Path path = audioFile.getFile().toPath();
+    if (isMp3(path)) {
+      OptionalDouble seconds = Mp3Duration.inSeconds(path);
+      if (seconds.isPresent()) {
+        return (int) Math.round(seconds.getAsDouble());
+      }
+    }
+    return audioFile.getAudioHeader().getTrackLength();
   }
 
   /**

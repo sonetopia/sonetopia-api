@@ -10,6 +10,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -34,6 +36,8 @@ import com.sonetopia.repository.AudioRepository;
 
 @Service 
 public class AudioService {
+
+  private static final Logger logger = LoggerFactory.getLogger(AudioService.class);
 
   @Autowired 
   private AudioRepository audioRepository;
@@ -119,7 +123,7 @@ public class AudioService {
       Path audioPath = localAudioStorageService.resolveStorageKey(audioStorageKey);
       // Browsers name the same format differently (audio/x-m4a, audio/mp4), so the extension decides.
       audio.setMimeType(AudioFormats.mimeTypeFor(audioPath));
-      audio.setDuration(audioMetadataService.getDurationInSeconds(audioPath));
+      audio.setDuration(settleDuration(audioPath));
   
       if (imageCover != null && !imageCover.isEmpty()) {
         String imageCoverStorageKey = localAudioStorageService.storeImageCover(
@@ -247,7 +251,7 @@ public class AudioService {
       }
 
       Path audioPath = localAudioStorageService.resolveStorageKey(promotedAudio.audioStorageKey());
-      audio.setDuration(audioMetadataService.getDurationInSeconds(audioPath));
+      audio.setDuration(settleDuration(audioPath));
 
       if (promotedAudio.coverStorageKey() != null) {
         Path coverPath = localAudioStorageService.resolveStorageKey(promotedAudio.coverStorageKey());
@@ -270,6 +274,20 @@ public class AudioService {
 
       throw exception;
     }
+  }
+
+  /**
+   * The length of a stored file, after writing it into the file when players would have to guess it. The few
+   * bytes that adds are not charged to the user: the file size stays what they uploaded.
+   */
+  private int settleDuration(Path audioPath) throws IOException {
+    try {
+      audioMetadataService.writeMissingDuration(audioPath);
+    } catch (IOException exception) {
+      // The file is as it was uploaded, which is good enough to play.
+      logger.warn("Could not write the length into {}", audioPath, exception);
+    }
+    return audioMetadataService.getDurationInSeconds(audioPath);
   }
 
   /**
