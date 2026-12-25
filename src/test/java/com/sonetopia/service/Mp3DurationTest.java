@@ -1,10 +1,13 @@
 package com.sonetopia.service;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -85,10 +88,68 @@ class Mp3DurationTest {
   }
 
   @Test
+  void addsOneFrameWithTheLengthAndChangesNothingElse() throws IOException {
+    byte[] tag = new byte[10 + 300];
+    System.arraycopy(new byte[] {'I', 'D', '3', 3, 0, 0, 0, 0, 2, 44}, 0, tag, 0, 10);
+    mp3.write(tag);
+    frames(300, KBPS_32);
+    frames(100, KBPS_320);
+    mp3.write(Arrays.copyOf("TAGSenja".getBytes(StandardCharsets.US_ASCII), 128));
+    byte[] before = mp3.toByteArray();
+    Path file = file();
+
+    assertTrue(Mp3Duration.isMissingIn(file));
+    assertTrue(Mp3Duration.writeInto(file));
+
+    byte[] after = Files.readAllBytes(file);
+    int added = after.length - before.length;
+    assertEquals(144 * 64000 / 44100, added);
+    assertArrayEquals(Arrays.copyOf(before, tag.length), Arrays.copyOf(after, tag.length));
+    assertArrayEquals(
+      Arrays.copyOfRange(before, tag.length, before.length),
+      Arrays.copyOfRange(after, tag.length + added, after.length)
+    );
+    assertEquals(400 * FRAME, Mp3Duration.inSeconds(file).orElseThrow(), 1e-9);
+
+    ByteBuffer description = ByteBuffer.wrap(after, tag.length + 4 + 32, 4 + 4 + 4 + 4 + 100);
+    byte[] name = new byte[4];
+    description.get(name);
+    assertEquals("Xing", new String(name, StandardCharsets.US_ASCII));
+    assertEquals(0b111, description.getInt());
+    assertEquals(400, description.getInt());
+    int bytes = description.getInt();
+    assertEquals(after.length - tag.length - 128, bytes);
+    // Three quarters of the time are in the small frames, which take less than a quarter of the bytes.
+    byte[] places = new byte[100];
+    description.get(places);
+    assertEquals((added + 300 * 104) * 256 / bytes, places[75] & 0xFF);
+    assertEquals(added * 256 / bytes, places[0] & 0xFF);
+  }
+
+  @Test
+  void leavesFilesAloneThatNobodyHasToGuess() throws IOException {
+    frames(50, KBPS_128);
+    byte[] constant = mp3.toByteArray();
+    assertFalse(Mp3Duration.writeInto(file()));
+    assertArrayEquals(constant, Files.readAllBytes(directory.resolve("song.mp3")));
+
+    // The second time, the length is already there.
+    frames(50, KBPS_320);
+    assertTrue(Mp3Duration.writeInto(file()));
+    byte[] written = Files.readAllBytes(directory.resolve("song.mp3"));
+    assertFalse(Mp3Duration.writeInto(directory.resolve("song.mp3")));
+    assertArrayEquals(written, Files.readAllBytes(directory.resolve("song.mp3")));
+    try (var files = Files.list(directory)) {
+      assertEquals(1, files.count());
+    }
+  }
+
+  @Test
   void isEmptyWithoutFrames() throws IOException {
     mp3.write("this is not audio".getBytes(StandardCharsets.US_ASCII));
 
     assertTrue(Mp3Duration.inSeconds(file()).isEmpty());
+    assertFalse(Mp3Duration.writeInto(file()));
   }
 
   private double measure() throws IOException {

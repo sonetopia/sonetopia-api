@@ -35,6 +35,7 @@ import com.sonetopia.model.WebResponse;
 import com.sonetopia.model.AudioResponse;
 import com.sonetopia.repository.AudioRepository;
 import com.sonetopia.repository.UserRepository;
+import com.sonetopia.service.AudioMetadataService;
 import com.sonetopia.service.LocalAudioStorageService;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -60,6 +61,9 @@ public class AudioControllerTest {
 
   @Autowired
   private LocalAudioStorageService localAudioStorageService;
+
+  @Autowired
+  private AudioMetadataService audioMetadataService;
 
   private String accessToken;
 
@@ -254,6 +258,25 @@ public class AudioControllerTest {
 
     assertEquals("audio/mp4", webResponse.getData().getMimeType());
     assertEquals(3, webResponse.getData().getDuration());
+  }
+
+  @Test
+  void testCreateAudioWritesTheLengthIntoAnMp3ThatLacksIt() throws Exception {
+    MockMultipartFile upload;
+    try (InputStream inputStream = new ClassPathResource("audio/variable-bitrate.mp3").getInputStream()) {
+      upload = new MockMultipartFile("audioFile", "variable-bitrate.mp3", "audio/mpeg", inputStream);
+    }
+
+    perform(multipart("/api/v1/audio").file(upload).param("title", "Test Audio")).andExpect(status().isOk());
+
+    Audio saved = audioRepository.findAll().get(0);
+    assertEquals(8, saved.getDuration());
+    Path file = localAudioStorageService.resolveStorageKey(saved.getStorageKey());
+    assertFalse(audioMetadataService.isDurationMissing(file));
+    // What is added is not charged to the user.
+    assertTrue(Files.size(file) > upload.getSize());
+    assertEquals(upload.getSize(), saved.getFileSize());
+    assertEquals(upload.getSize(), userRepository.findAll().get(0).getStorageUsed());
   }
 
   @Test

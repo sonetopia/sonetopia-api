@@ -2,14 +2,19 @@ package com.sonetopia.service;
 
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.OptionalDouble;
 
 /**
- * Measures how long an MP3 plays by adding up its frames. A tag reader only looks at the start: when a file
- * with a variable bitrate does not say there how many frames it has, it guesses from the first one, and can
- * be off by minutes.
+ * Measures how long an MP3 plays by adding up its frames. Tag readers and browsers only look at the start:
+ * when a file with a variable bitrate does not say there how many frames it has, they guess from the first
+ * ones, and can be off by minutes. Such a file can be given the frame that says it.
  */
 final class Mp3Duration {
 
@@ -20,6 +25,7 @@ final class Mp3Duration {
   private static final int SAME_IN_EVERY_FRAME = 0xFFFE0C00;
   private static final int XING = 0x58696E67;
   private static final int INFO = 0x496E666F;
+  private static final int VBRI = 0x56425249;
   private static final int ID3 = 0x494433;
 
   private final RandomAccessFile file;
@@ -28,35 +34,151 @@ final class Mp3Duration {
   private long windowStart;
   private int windowLength;
 
+  /** The header and the place of the first frame. */
+  private int first;
+  private long start;
+  private long end;
+  private long frames;
+  private int bitrate = -1;
+  private boolean isVariable;
+  /** Whether the first frame says how many there are. */
+  private boolean isDescribed;
+
   private Mp3Duration(RandomAccessFile file) throws IOException {
     this.file = file;
     this.size = file.length();
+    forEachFrame((position, header) -> {
+      end = position + frameLength(header);
+      if (first == 0) {
+        first = header;
+        start = position;
+        isDescribed = isDescription(position, header);
+        if (isDescribed) {
+          return;
+        }
+      }
+      int current = header >>> 12 & 15;
+      isVariable |= bitrate >= 0 && bitrate != current;
+      bitrate = current;
+      frames++;
+    });
   }
 
   /** The length in seconds, or empty when the file has no MP3 frames that can be read. */
   static OptionalDouble inSeconds(Path path) throws IOException {
     try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
-      return new Mp3Duration(file).measure();
+      Mp3Duration mp3 = new Mp3Duration(file);
+      return mp3.frames == 0
+        ? OptionalDouble.empty()
+        : OptionalDouble.of(mp3.frames * (double) samplesPerFrame(mp3.first) / sampleRate(mp3.first));
     }
   }
 
-  private OptionalDouble measure() throws IOException {
+  /** Whether players have to guess how long this file is. */
+  static boolean isMissingIn(Path path) throws IOException {
+    try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
+      return new Mp3Duration(file).isMissing();
+    }
+  }
+
+  /**
+   * Adds the frame that says how long the file is, when players have to guess it. Everything else in the
+   * file, tags and audio, stays as it is. Returns whether the file was changed; it is only replaced once the
+   * new one is complete.
+   */
+  static boolean writeInto(Path path) throws IOException {
+    Path target = path.resolveSibling(path.getFileName() + ".part");
+    try {
+      try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
+        Mp3Duration mp3 = new Mp3Duration(file);
+        if (!mp3.isMissing()) {
+          return false;
+        }
+        mp3.copyWithDescription(path, target);
+        mp3.requireSameAudio(target);
+      }
+      Files.move(target, path, StandardCopyOption.REPLACE_EXISTING);
+      return true;
+    } finally {
+      Files.deleteIfExists(target);
+    }
+  }
+
+  private boolean isMissing() {
+    return isVariable && !isDescribed;
+  }
+
+  private void copyWithDescription(Path source, Path target) throws IOException {
+    byte[] description = description();
+    try (var input = Files.newInputStream(source); OutputStream output = Files.newOutputStream(target)) {
+      long left = start;
+      byte[] buffer = new byte[64 * 1024];
+      while (left > 0) {
+        int read = input.read(buffer, 0, (int) Math.min(buffer.length, left));
+        if (read < 0) {
+          throw new EOFException("The file became shorter while it was read");
+        }
+        output.write(buffer, 0, read);
+        left -= read;
+      }
+      output.write(description);
+      input.transferTo(output);
+    }
+  }
+
+  private void requireSameAudio(Path copy) throws IOException {
+    try (RandomAccessFile file = new RandomAccessFile(copy.toFile(), "r")) {
+      Mp3Duration written = new Mp3Duration(file);
+      if (!written.isDescribed || written.frames != frames || written.start != start
+          || written.size != size + frameLength(written.first)) {
+        throw new IOException("The copy with the length in it is not the same audio");
+      }
+    }
+  }
+
+  /** A silent frame that says how many frames follow, and where in the file each percent of the time is. */
+  private byte[] description() throws IOException {
+    // 64 kbit/s, which has room for the table at every sample rate; no padding and no checksum.
+    int header = first & ~0xF200 | (isVersion1(first) ? 5 : 8) << 12 | 0x10000;
+    byte[] frame = new byte[frameLength(header)];
+    long bytes = end - start + frame.length;
+    ByteBuffer.wrap(frame)
+      .putInt(header)
+      .position(4 + sideInfoLength(header))
+      .put("Xing".getBytes(StandardCharsets.US_ASCII))
+      // which of the fields are there: frames, bytes and the table
+      .putInt(0b111)
+      .putInt((int) frames)
+      .putInt((int) bytes)
+      .put(placesOfPercents(frame.length, bytes));
+    return frame;
+  }
+
+  /** For every percent of the time, how far into the bytes it is, in 256ths. */
+  private byte[] placesOfPercents(int added, long bytes) throws IOException {
+    byte[] places = new byte[100];
+    long[] seen = {0, 0};
+    forEachFrame((position, header) -> {
+      long index = seen[0]++;
+      while (seen[1] < 100 && seen[1] * frames / 100 <= index) {
+        places[(int) seen[1]++] = (byte) Math.min(255, (position - start + added) * 256 / bytes);
+      }
+    });
+    return places;
+  }
+
+  private void forEachFrame(FrameReader reader) throws IOException {
     long position = afterTags();
-    int first = 0;
-    long frames = 0;
+    int known = 0;
     boolean follows = false;
 
     while (position + 4 <= size) {
       int header = intAt(position);
       int length = frameLength(header);
       // Bytes that only look like a frame are not followed by another one.
-      if (length > 0 && (first == 0 || isSameKind(header, first)) && (follows || isFollowed(position, header, length))) {
-        if (first == 0) {
-          first = header;
-        }
-        if (frames > 0 || !isDescription(position, header)) {
-          frames++;
-        }
+      if (length > 0 && (known == 0 || isSameKind(header, known)) && (follows || isFollowed(position, header, length))) {
+        known = header;
+        reader.read(position, header);
         position += length;
         follows = true;
       } else {
@@ -64,11 +186,10 @@ final class Mp3Duration {
         follows = false;
       }
     }
+  }
 
-    if (frames == 0) {
-      return OptionalDouble.empty();
-    }
-    return OptionalDouble.of(frames * (double) samplesPerFrame(first) / sampleRate(first));
+  private interface FrameReader {
+    void read(long position, int header) throws IOException;
   }
 
   /** Where the audio starts. Tags are skipped as a whole, because a cover in them can look like frames. */
@@ -90,13 +211,17 @@ final class Mp3Duration {
 
   /** Whether this is the silent first frame that encoders use to describe the file. */
   private boolean isDescription(long position, int header) throws IOException {
-    boolean isMono = (header >>> 6 & 3) == 3;
-    int sideInfo = isVersion1(header) ? (isMono ? 17 : 32) : (isMono ? 9 : 17);
-    if (position + 4 + sideInfo + 4 > size) {
+    if (position + 4 + 32 + 4 > size) {
       return false;
     }
-    int name = intAt(position + 4 + sideInfo);
-    return name == XING || name == INFO;
+    int name = intAt(position + 4 + sideInfoLength(header));
+    return name == XING || name == INFO || intAt(position + 4 + 32) == VBRI;
+  }
+
+  /** The bytes between the header of a frame and its audio. */
+  private static int sideInfoLength(int header) {
+    boolean isMono = (header >>> 6 & 3) == 3;
+    return isVersion1(header) ? (isMono ? 17 : 32) : (isMono ? 9 : 17);
   }
 
   private static boolean isSameKind(int header, int other) {

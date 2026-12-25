@@ -7,6 +7,9 @@ import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.sonetopia.entity.Audio;
 import com.sonetopia.entity.User;
@@ -20,6 +23,14 @@ public interface AudioRepository extends JpaRepository<Audio, UUID>, JpaSpecific
   List<Audio> findByUserAndSourceUrlIn(User user, Collection<String> sourceUrls);
 
   List<Audio> findBySourceUrlIsNull();
+
+  List<Audio> findByStorageKeyEndingWithOrderByCreatedAtAsc(String suffix);
+
+  /** Changes nothing else, so it cannot undo what the user edits meanwhile. */
+  @Transactional
+  @Modifying
+  @Query("UPDATE Audio audio SET audio.duration = :duration WHERE audio.id = :id")
+  int updateDuration(UUID id, int duration);
 
   List<Audio> findBySourceUrlStartingWithAndMimeTypeNotOrderByCreatedAtAsc(String prefix, String mimeType);
 }

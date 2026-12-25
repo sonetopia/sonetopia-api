@@ -286,10 +286,11 @@ Admin commands are options passed to the application jar. They run once the app 
 | `--sync-audio-urls` | Backfills the source URL of audios imported before it was stored (details below) |
 | `--invite-waitlist` | Emails the people on the waiting list (oldest first), one per free seat, so they can verify and claim it. Run it after raising `MAX_USERS` or when seats open up |
 | `--reformat-audio` | Replaces the MP3s of audios imported from YouTube with the original M4A, which is about half the size (details below) |
-| `--limit=N` | With `--invite-waitlist`: invite at most N people. With `--reformat-audio`: try at most N audios |
+| `--fix-mp3-durations` | Corrects the length of MP3s that do not say how long they are, in the file and in the database (details below) |
+| `--limit=N` | With `--invite-waitlist`: invite at most N people. With `--reformat-audio`: try at most N audios. With `--fix-mp3-durations`: correct at most N audios |
 | `--cleanup-unverified-users` | Deletes users who were sent a verification email and never answered. Admins and people on the waiting list are never touched. Lists each user it deletes |
 | `--older-than-days=N` | Only with `--cleanup-unverified-users`: minimum age of the account (default `7`) |
-| `--dry-run` | With `--sync-audio-urls`, `--reformat-audio`, `--cleanup-unverified-users` or `--invite-waitlist`: shows what would change without writing anything |
+| `--dry-run` | With `--sync-audio-urls`, `--reformat-audio`, `--fix-mp3-durations`, `--cleanup-unverified-users` or `--invite-waitlist`: shows what would change without writing anything |
 
 `--create-admin` and `--promote-admin` can be combined in one run. The password prompt is hidden when a real terminal is attached.
 
@@ -391,6 +392,46 @@ The output lists one line per audio:
 | `!` | The file could not be read |
 
 It only touches audios that have no URL yet, so it is safe to run again. Only a tag that is exactly one URL is used; free-text comments on uploaded files are ignored.
+
+### Correcting the length of MP3s
+
+Some MP3s with a variable bitrate do not say how long they are. Browsers then guess: the seek bar is wrong, and seeking lands in the wrong place. The API used to guess too, so the library could show `0:18` for a song of a minute.
+
+New uploads and imports are corrected when they are stored. For audios stored earlier, run `--fix-mp3-durations` once, after deploying the first version that has it.
+
+Make a backup first, because the command replaces files. Fill in `DB` and `STORAGE` as in [Reformatting YouTube imports to M4A](#reformatting-youtube-imports-to-m4a). The hard links take no extra space, and keep the old files:
+
+```bash
+sudo -u postgres pg_dump -Fc "$DB" > ~/before-mp3-durations.dump
+sudo cp -al "$STORAGE/users" "$STORAGE-before-mp3-durations"
+```
+
+Then use the `systemd-run` form from [Running a command on the server](#running-a-command-on-the-server), with these options in place of `--create-admin`:
+
+```bash
+# 1. See what would change
+... java -jar releases/sonetopia-api.jar --server.port=0 --fix-mp3-durations --dry-run
+
+# 2. Try three, then play them in the app
+... java -jar releases/sonetopia-api.jar --server.port=0 --fix-mp3-durations --limit=3
+
+# 3. Do the rest
+... java -jar releases/sonetopia-api.jar --server.port=0 --fix-mp3-durations
+```
+
+The output lists one line per audio that needs it, with the old and the new length:
+
+| Prefix | Meaning |
+|---|---|
+| `+` | The length was (or will be) written into the file. The database is corrected too if it was wrong |
+| `~` | The file was fine, only the length in the database was wrong |
+| `!` | The file could not be read or written. It stays as it was |
+
+- It adds one silent frame of about 200 bytes at the start of the audio. The tags, the cover and the audio itself are copied byte for byte, and the old file is only replaced once the new one has been checked.
+- The extra bytes are not charged to the user's quota.
+- Pick a quiet moment: someone who is listening to an audio while its file is replaced may hear a short glitch.
+- It is safe to run again: files that say how long they are are skipped.
+- When everything has worked for a few days, remove the backup: `sudo rm -r "$STORAGE-before-mp3-durations" ~/before-mp3-durations.dump`. To go back instead, follow the last step of [Reformatting YouTube imports to M4A](#reformatting-youtube-imports-to-m4a) with these names.
 
 ### Reformatting YouTube imports to M4A
 
@@ -548,6 +589,7 @@ After a reload, connections that are already open (for example a browser tab tha
 | `422` `"Unable to fetch from the provided URL"` | yt-dlp failed for another reason. Look for `yt-dlp failed for` or `yt-dlp produced no audio file` in `sudo journalctl -u sonetopia-api.service`. Common causes are an outdated yt-dlp or expired cookies |
 | `502` `"Search is currently unavailable"` | Every search source failed. The reason is logged after `yt-dlp search via ... failed with exit code`. Search runs without cookies first (YouTube can answer `403` to searches that carry account cookies) and retries with cookies only if that fails |
 | `Requested format is not available` in the log, with a `[jsc]` / `challenge solving failed` warning | yt-dlp's JS challenge solver does not work with the installed deno. Update yt-dlp (use the standalone `yt-dlp_linux` binary, not the Python zipapp) and deno |
+| A song shows the wrong length, or seeking lands in the wrong place | An MP3 that does not say how long it is, stored before the API corrected those. Run `--fix-mp3-durations` (see [Correcting the length of MP3s](#correcting-the-length-of-mp3s)) |
 | An admin command starts the app but prints nothing | The jar in `releases/` does not contain the command yet. Deploy first (see [Running a command on the server](#running-a-command-on-the-server)) |
 | `Permission denied` when sourcing `/etc/sonetopia-api.env` | The file is root-only. Use `systemd-run` as described in [Running a command on the server](#running-a-command-on-the-server) |
 | `413` from nginx | A multipart upload is larger than `client_max_body_size` |
