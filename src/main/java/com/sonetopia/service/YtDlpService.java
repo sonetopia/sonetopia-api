@@ -36,6 +36,13 @@ public class YtDlpService {
   private static final long SEARCH_TIMEOUT_SECONDS = 30;
   // YouTube Music "Songs" filter: drops artist/album/playlist entries that are not fetchable tracks.
   private static final String MUSIC_SONGS_FILTER = "EgWKAQIIAWoKEAkQChAFEAMQBA%3D%3D";
+  // Prefer a stream that is AAC already: it is stored as it is, without compressing it a second time.
+  private static final String AUDIO_FORMAT = "ba[acodec^=mp4a.40.2]/ba/b";
+  // The first video ever uploaded to YouTube, so it is not going away.
+  private static final String KNOWN_VIDEO_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+  private static final List<String> UNAVAILABLE_MESSAGES = List.of(
+    "Video unavailable", "Private video", "This video has been removed", "This video is no longer available"
+  );
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final String executable;
@@ -77,9 +84,8 @@ public class YtDlpService {
     command.add("--no-playlist");
     command.add("--no-progress");
     // Warnings stay on: they explain failures such as expired cookies or a broken JS challenge solver.
-    // Prefer a stream that is AAC already: it is stored as it is, without compressing it a second time.
     command.add("-f");
-    command.add("ba[acodec^=mp4a.40.2]/ba/b");
+    command.add(AUDIO_FORMAT);
     command.add("-x");
     command.add("--audio-format");
     command.add("mp3>mp3/m4a");
@@ -142,10 +148,7 @@ public class YtDlpService {
     String processOutput = output.join();
     if (process.exitValue() != 0) {
       logger.warn("yt-dlp failed for {}: {}", url, processOutput);
-      throw new ResponseStatusException(
-        HttpStatus.UNPROCESSABLE_CONTENT,
-        "Unable to fetch from the provided URL"
-      );
+      throw failedDownloadException(processOutput);
     }
 
     Path audioFile;
@@ -172,6 +175,30 @@ public class YtDlpService {
     }
 
     return audioFile;
+  }
+
+  static ResponseStatusException failedDownloadException(String processOutput) {
+    // YouTube words a rate limit almost the same: "Video unavailable. This content isn't available, try again later."
+    boolean isRefused = processOutput.contains("try again later") || processOutput.contains("rate-limited");
+    if (!isRefused && UNAVAILABLE_MESSAGES.stream().anyMatch(processOutput::contains)) {
+      return new VideoUnavailableException();
+    }
+    return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Unable to fetch from the provided URL");
+  }
+
+  /** Whether YouTube still answers this server, asked without downloading anything. */
+  public boolean canReachYouTube() {
+    List<String> command = new ArrayList<>(List.of(executable, "--simulate", "--no-playlist", "-f", AUDIO_FORMAT));
+    if (hasCookies()) {
+      command.add("--cookies");
+      command.add(cookiesPath);
+    }
+    command.add(KNOWN_VIDEO_URL);
+    try {
+      return runForOutput(command, Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS), "check of YouTube") != null;
+    } catch (ResponseStatusException exception) {
+      return false;
+    }
   }
 
   ResponseStatusException missingFileException(String processOutput) {
@@ -203,10 +230,10 @@ public class YtDlpService {
     long timeout = Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS);
     // Search needs no login, and YouTube answers 403 to search requests carrying some account cookies,
     // so search anonymously first and only retry with cookies (e.g. when the server IP gets a bot check).
-    String output = runForOutput(searchCommand(source, query, count, false), timeout, source);
+    String output = runForOutput(searchCommand(source, query, count, false), timeout, "search via " + source.label());
     if (output == null && hasCookies()) {
       logger.info("Retrying yt-dlp search via {} with cookies", source.label());
-      output = runForOutput(searchCommand(source, query, count, true), timeout, source);
+      output = runForOutput(searchCommand(source, query, count, true), timeout, "search via " + source.label());
     }
     if (output == null) {
       throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
@@ -325,7 +352,7 @@ public class YtDlpService {
   }
 
   /** Returns stdout, or {@code null} when yt-dlp exits with an error (logged with its stderr). */
-  private String runForOutput(List<String> command, long timeout, SearchSource source) {
+  private String runForOutput(List<String> command, long timeout, String task) {
     Process process;
     try {
       process = new ProcessBuilder(command).start();
@@ -363,12 +390,12 @@ public class YtDlpService {
 
     if (!finished) {
       process.destroyForcibly();
-      logger.warn("yt-dlp search via {} timed out after {}s", source.label(), timeout);
+      logger.warn("yt-dlp {} timed out after {}s", task, timeout);
       throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
     }
     if (process.exitValue() != 0) {
-      logger.warn("yt-dlp search via {} failed with exit code {}: {}",
-        source.label(), process.exitValue(), errors.join().strip());
+      logger.warn("yt-dlp {} failed with exit code {}: {}",
+        task, process.exitValue(), errors.join().strip());
       return null;
     }
     return output.join();

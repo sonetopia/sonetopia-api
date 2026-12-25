@@ -10,6 +10,8 @@ import com.sonetopia.model.SearchResultResponse;
 import com.sonetopia.model.SearchSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -65,6 +67,34 @@ class YtDlpServiceTest {
     String output = String.join("\n", line.formatted("a"), line.formatted("b"), line.formatted("c"));
 
     assertEquals(2, YtDlpService.parseSearchResults(output, "youtube", 2).size());
+  }
+
+  @Test
+  void tellsAVideoThatIsGoneFromAServerThatIsRefused() {
+    for (String message : List.of(
+      "Video unavailable. This video is not available",
+      "Private video. Sign in if you've been granted access to this video",
+      "Video unavailable. This video has been removed by the uploader"
+    )) {
+      ResponseStatusException gone = YtDlpService.failedDownloadException("ERROR: [youtube] Os4HO32m4iM: " + message);
+      assertInstanceOf(VideoUnavailableException.class, gone);
+      assertEquals(422, gone.getStatusCode().value());
+      assertEquals("Unable to fetch from the provided URL", gone.getReason());
+    }
+    for (String message : List.of(
+      "Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube",
+      "Sign in to confirm you're not a bot",
+      "Unable to download API page: HTTP Error 429: Too Many Requests"
+    )) {
+      ResponseStatusException refused = YtDlpService.failedDownloadException("ERROR: [youtube] Os4HO32m4iM: " + message);
+      assertFalse(refused instanceof VideoUnavailableException);
+      assertEquals(422, refused.getStatusCode().value());
+    }
+  }
+
+  @Test
+  void cannotReachYouTubeWithoutYtDlp() {
+    assertFalse(new YtDlpService("yt-dlp-does-not-exist", 5).canReachYouTube());
   }
 
   @Test

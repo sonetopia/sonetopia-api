@@ -3,10 +3,13 @@ package com.sonetopia.command;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -18,6 +21,7 @@ import com.sonetopia.service.AudioMetadataService;
 import com.sonetopia.service.AudioService;
 import com.sonetopia.service.LocalAudioStorageService;
 import com.sonetopia.service.SourceUrls;
+import com.sonetopia.service.VideoUnavailableException;
 import com.sonetopia.service.YtDlpService;
 
 /**
@@ -30,7 +34,7 @@ public class ReformatAudioRunner implements ApplicationRunner {
 
   public static final String REFORMAT_OPTION = "reformat-audio";
   public static final String DRY_RUN_OPTION = "dry-run";
-  /** A row of failures means YouTube refuses this server; asking on only makes that worse. */
+  /** A row of failures can mean that YouTube refuses this server; asking on only makes that worse. */
   static final int MAX_FAILURES_IN_A_ROW = 5;
   private static final int MAX_DURATION_DIFFERENCE_SECONDS = 3;
 
@@ -39,19 +43,22 @@ public class ReformatAudioRunner implements ApplicationRunner {
   private final AudioMetadataService metadataService;
   private final LocalAudioStorageService storageService;
   private final YtDlpService ytDlpService;
+  private final long pauseSeconds;
 
   public ReformatAudioRunner(
       AudioRepository audioRepository,
       AudioService audioService,
       AudioMetadataService metadataService,
       LocalAudioStorageService storageService,
-      YtDlpService ytDlpService
+      YtDlpService ytDlpService,
+      @Value("${spring.yt-dlp.pause-seconds:5}") long pauseSeconds
   ) {
     this.audioRepository = audioRepository;
     this.audioService = audioService;
     this.metadataService = metadataService;
     this.storageService = storageService;
     this.ytDlpService = ytDlpService;
+    this.pauseSeconds = Math.max(0, pauseSeconds);
   }
 
   @Override
@@ -75,18 +82,26 @@ public class ReformatAudioRunner implements ApplicationRunner {
     int kept = 0;
     int failed = 0;
     int failuresInARow = 0;
+    int unavailableInARow = 0;
+    List<Audio> unavailable = new ArrayList<>();
     long savedBytes = 0;
+    boolean isFirst = true;
 
     for (Audio audio : audios.stream().limit(limit).toList()) {
-      String label = "'" + audio.getTitle() + "' (" + audio.getId() + ")";
+      String label = labelOf(audio);
       if (dryRun) {
         System.out.println("  would fetch " + label + ", now " + megabytes(audio.getFileSize()));
         continue;
       }
+      if (!isFirst && !pause()) {
+        break;
+      }
+      isFirst = false;
 
       try {
         long newSize = replaceWithOriginal(audio);
         failuresInARow = 0;
+        unavailableInARow = 0;
         if (newSize < 0) {
           kept++;
           System.out.println("  - kept " + label + ": the original is not smaller");
@@ -95,6 +110,20 @@ public class ReformatAudioRunner implements ApplicationRunner {
         replaced++;
         savedBytes += audio.getFileSize() - newSize;
         System.out.println("  + " + label + ": " + megabytes(audio.getFileSize()) + " -> " + megabytes(newSize));
+      } catch (VideoUnavailableException exception) {
+        unavailable.add(audio);
+        unavailableInARow++;
+        System.out.println("  x kept " + label + ": its video is unavailable on YouTube");
+        if (unavailableInARow == MAX_FAILURES_IN_A_ROW) {
+          // An album can be gone as a whole, but a server that is refused may hear the same about every video.
+          if (!ytDlpService.canReachYouTube()) {
+            unavailable.subList(unavailable.size() - MAX_FAILURES_IN_A_ROW, unavailable.size()).clear();
+            failed += MAX_FAILURES_IN_A_ROW;
+            System.out.println("Stopping: YouTube refuses this server. Wait a few hours, check yt-dlp and its cookies, then run this again.");
+            break;
+          }
+          unavailableInARow = 0;
+        }
       } catch (IOException | RuntimeException exception) {
         failed++;
         failuresInARow++;
@@ -106,8 +135,12 @@ public class ReformatAudioRunner implements ApplicationRunner {
       }
     }
 
+    if (!unavailable.isEmpty()) {
+      System.out.println("Unavailable on YouTube, so these stay MP3 and keep playing:");
+      unavailable.forEach(audio -> System.out.println("  " + labelOf(audio) + " " + audio.getSourceUrl()));
+    }
     System.out.println(prefix + "Done. Replaced " + replaced + " (saved " + megabytes(savedBytes) + "), kept " + kept
-        + ", failed " + failed + ". You can stop the app with Ctrl+C.");
+        + ", unavailable " + unavailable.size() + ", failed " + failed + ". You can stop the app with Ctrl+C.");
   }
 
   /** Returns the size of the new file, or -1 when the stored file is already as small as the original. */
@@ -147,6 +180,21 @@ public class ReformatAudioRunner implements ApplicationRunner {
     } finally {
       storageService.deleteTempDirectory(userId, tempId);
     }
+  }
+
+  /** Waits a little between two videos, so that YouTube does not take this for an attack. False when interrupted. */
+  private boolean pause() {
+    try {
+      Thread.sleep(ThreadLocalRandom.current().nextLong(pauseSeconds * 1000, pauseSeconds * 2000 + 1));
+      return true;
+    } catch (InterruptedException exception) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  private static String labelOf(Audio audio) {
+    return "'" + audio.getTitle() + "' (" + audio.getId() + ")";
   }
 
   private static String megabytes(long bytes) {

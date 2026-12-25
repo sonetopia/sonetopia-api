@@ -125,6 +125,7 @@ Access tokens are JWTs sent as `Authorization: Bearer ...`. The refresh token li
 | `YT_DLP_TIMEOUT_SECONDS` | `180` | Max time for one download. Keep the reverse proxy timeout above this |
 | `YT_DLP_MAX_FILESIZE_MIB` | `100` | Max size, applied to the source stream and to the resulting file |
 | `YT_DLP_MAX_DURATION_SECONDS` | `0` | Max duration, `0` means unlimited. Rejects long videos before downloading anything |
+| `YT_DLP_PAUSE_SECONDS` | `5` | Pause between two videos of `--reformat-audio`: at least this long, at most twice as long |
 
 Imports are stored as M4A. YouTube already serves AAC, so the stream is kept as it is instead of being compressed a second time, at about 58 MB per hour of audio. A source that only has MP3 stays MP3, and anything else is converted to AAC at 192 kbps.
 
@@ -482,11 +483,14 @@ The output lists one line per audio:
 |---|---|
 | `+` | Replaced, with the old and the new size |
 | `-` | Kept, because the original is not smaller |
-| `!` | Kept, because something went wrong: the video is gone, or the download has another length than the stored audio |
+| `x` | Kept, because its video is unavailable on YouTube. These are listed again at the end, with their link |
+| `!` | Kept, because something else went wrong, such as a download with another length than the stored audio |
 
 - The MP3 is only deleted once the new file is in place and the database points at it, so it is safe to stop the command and run it again. Audios that are already M4A are skipped.
 - The saved space is given back to each user's quota. Titles, covers, lyrics and playlists stay as they are.
-- It stops after five failures in a row, which usually means that YouTube refuses the server. Update yt-dlp or its cookies, then run it again.
+- It waits 5 to 10 seconds between two videos, so that YouTube does not start to refuse the server. 250 audios take about half an hour longer because of it.
+- Audios whose video is unavailable stay MP3 and keep playing. After five of those in a row it checks a video that is known to exist: if YouTube answers, it goes on, and if not, it stops.
+- It also stops after five other failures in a row. Update yt-dlp or its cookies, then run it again.
 
 **5. Remove the backup** when everything has worked for a few days. The disk space only comes back at this point:
 

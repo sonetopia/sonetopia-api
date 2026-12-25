@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,6 +34,7 @@ import com.sonetopia.entity.User;
 import com.sonetopia.repository.AudioRepository;
 import com.sonetopia.repository.UserRepository;
 import com.sonetopia.service.LocalAudioStorageService;
+import com.sonetopia.service.VideoUnavailableException;
 import com.sonetopia.service.YtDlpService;
 
 @SpringBootTest
@@ -40,6 +42,7 @@ class ReformatAudioRunnerTest {
 
   private static final int OLD_SIZE = 200_000;
   private static final String YOUTUBE_URL = "https://www.youtube.com/watch?v=9qnqYL0eNNI";
+  private static final String GONE_URL = "https://www.youtube.com/watch?v=Os4HO32m4iM";
 
   @Autowired
   private ReformatAudioRunner runner;
@@ -173,6 +176,36 @@ class ReformatAudioRunnerTest {
     runner.run(new DefaultApplicationArguments("--reformat-audio"));
 
     assertUntouched(first);
+    verify(ytDlpService, times(ReformatAudioRunner.MAX_FAILURES_IN_A_ROW)).download(anyString(), any(), anyBoolean());
+  }
+
+  @Test
+  void goesPastAWholeAlbumThatIsGoneFromYouTube() throws Exception {
+    doThrow(new VideoUnavailableException()).when(ytDlpService).download(eq(GONE_URL), any(), anyBoolean());
+    when(ytDlpService.canReachYouTube()).thenReturn(true);
+    Audio gone = audio("gone", GONE_URL, 3, OLD_SIZE);
+    for (int index = 1; index < ReformatAudioRunner.MAX_FAILURES_IN_A_ROW + 2; index++) {
+      audio("gone " + index, GONE_URL, 3, OLD_SIZE);
+    }
+    Audio last = audio("last", YOUTUBE_URL, 3, OLD_SIZE);
+
+    runner.run(new DefaultApplicationArguments("--reformat-audio"));
+
+    assertUntouched(gone);
+    assertEquals("audio/mp4", audioRepository.findById(last.getId()).orElseThrow().getMimeType());
+    verify(ytDlpService, times(1)).canReachYouTube();
+  }
+
+  @Test
+  void stopsWhenYouTubeCallsEveryVideoUnavailable() throws Exception {
+    doThrow(new VideoUnavailableException()).when(ytDlpService).download(anyString(), any(), anyBoolean());
+    when(ytDlpService.canReachYouTube()).thenReturn(false);
+    for (int index = 0; index < ReformatAudioRunner.MAX_FAILURES_IN_A_ROW + 2; index++) {
+      audio("song " + index, YOUTUBE_URL, 3, OLD_SIZE);
+    }
+
+    runner.run(new DefaultApplicationArguments("--reformat-audio"));
+
     verify(ytDlpService, times(ReformatAudioRunner.MAX_FAILURES_IN_A_ROW)).download(anyString(), any(), anyBoolean());
   }
 
