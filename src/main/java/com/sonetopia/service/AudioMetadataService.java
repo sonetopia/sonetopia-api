@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,8 +28,7 @@ public class AudioMetadataService {
 
   public int getDurationInSeconds(Path audioPath) throws IOException {
     try {
-      AudioFile audioFile = AudioFileIO.read(audioPath.toFile());
-      return audioFile.getAudioHeader().getTrackLength();
+      return durationOf(AudioFileIO.read(audioPath.toFile()));
     } catch (Exception e) {
       throw new IOException("Failed to read audio duration", e);
     }
@@ -44,11 +44,22 @@ public class AudioMetadataService {
         tagValue(tag, FieldKey.ARTIST),
         tagValue(tag, FieldKey.ALBUM),
         parseYear(tagValue(tag, FieldKey.YEAR)),
-        audioFile.getAudioHeader() != null ? audioFile.getAudioHeader().getTrackLength() : null
+        audioFile.getAudioHeader() != null ? durationOf(audioFile) : null
       );
     } catch (Exception e) {
       throw new IOException("Failed to read audio metadata", e);
     }
+  }
+
+  private static int durationOf(AudioFile audioFile) throws IOException {
+    Path path = audioFile.getFile().toPath();
+    if (AudioFormats.MP3.equals(AudioFormats.mimeTypeFor(path))) {
+      OptionalDouble seconds = Mp3Duration.inSeconds(path);
+      if (seconds.isPresent()) {
+        return (int) Math.round(seconds.getAsDouble());
+      }
+    }
+    return audioFile.getAudioHeader().getTrackLength();
   }
 
   /**
