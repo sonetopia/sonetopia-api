@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class YtDlpServiceTest {
 
@@ -25,6 +26,25 @@ class YtDlpServiceTest {
       ResponseStatusException.class,
       () -> ytDlpService.download("file:///tmp/audio.mp3", Path.of("target/test-storage"), false)
     );
+  }
+
+  @Test
+  void onlyVideosGetTheCookiesOfTheServer() {
+    for (String url : List.of(
+      "https://music.youtube.com/watch?v=jNQXAC9IVRw&list=LM",
+      "https://youtu.be/jNQXAC9IVRw",
+      "https://www.youtube.com/shorts/jNQXAC9IVRw"
+    )) {
+      assertTrue(YtDlpService.isYouTubeVideo(url), url);
+    }
+    for (String url : List.of(
+      "https://www.youtube.com/playlist?list=LL",
+      "https://www.youtube.com/feed/history",
+      "https://www.youtube.com/watch?list=WL",
+      "https://soundcloud.com/a/b"
+    )) {
+      assertFalse(YtDlpService.isYouTubeVideo(url), url);
+    }
   }
 
   @Test

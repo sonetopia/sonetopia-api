@@ -53,6 +53,8 @@ public class PlaylistImportWorker implements ApplicationRunner, DisposableBean {
   private final long pauseSeconds;
 
   private final List<Job> failuresInARow = new ArrayList<>();
+  /** Songs marked as running that nobody works on: after a restart, and when something failed halfway. */
+  private boolean hasLeftovers = true;
   private volatile boolean isStopping;
   private Thread thread;
 
@@ -86,7 +88,6 @@ public class PlaylistImportWorker implements ApplicationRunner, DisposableBean {
     if (!isEnabled || isCommand) {
       return;
     }
-    itemRepository.requeueInterrupted();
     thread = Thread.ofPlatform().name("playlist-import").daemon().start(this::work);
   }
 
@@ -100,25 +101,32 @@ public class PlaylistImportWorker implements ApplicationRunner, DisposableBean {
   }
 
   private void work() {
-    while (!isStopping) {
-      try {
-        Turn turn = youTubePause.isActive() ? Turn.NOTHING_WAITING : workOnNext();
-        Thread.sleep(switch (turn) {
-          case NOTHING_WAITING -> IDLE_MILLIS;
-          case FROM_LIBRARY -> 0;
-          case FROM_YOUTUBE -> ThreadLocalRandom.current().nextLong(pauseSeconds * 1000, pauseSeconds * 2000 + 1);
-        });
-      } catch (InterruptedException exception) {
-        return;
-      } catch (RuntimeException exception) {
-        // For example the database being away for a moment.
-        logger.error("Playlist import failed unexpectedly", exception);
-        try {
-          Thread.sleep(IDLE_MILLIS * 5);
-        } catch (InterruptedException interrupted) {
-          return;
-        }
+    try {
+      while (!isStopping) {
+        Thread.sleep(step());
       }
+    } catch (InterruptedException exception) {
+      // The app is stopping.
+    }
+  }
+
+  /** @return how many milliseconds to wait before the next one */
+  long step() {
+    try {
+      if (hasLeftovers) {
+        itemRepository.requeueInterrupted();
+        hasLeftovers = false;
+      }
+      return switch (youTubePause.isActive() ? Turn.NOTHING_WAITING : workOnNext()) {
+        case NOTHING_WAITING -> IDLE_MILLIS;
+        case FROM_LIBRARY -> 0;
+        case FROM_YOUTUBE -> ThreadLocalRandom.current().nextLong(pauseSeconds * 1000, pauseSeconds * 2000 + 1);
+      };
+    } catch (RuntimeException exception) {
+      // For example the database being away for a moment, which leaves the song marked as running.
+      logger.error("Playlist import failed unexpectedly", exception);
+      hasLeftovers = true;
+      return IDLE_MILLIS * 5;
     }
   }
 

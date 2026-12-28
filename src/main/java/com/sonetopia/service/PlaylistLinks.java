@@ -11,7 +11,12 @@ import com.sonetopia.model.PlaylistSource;
 /** Tells a link to a playlist (or album) from a link to a song. */
 public final class PlaylistLinks {
 
-  private static final Pattern YOUTUBE_LIST = Pattern.compile("(?:^|&)list=([\\w-]{2,64})(?:&|$)");
+  /**
+   * Only lists that people make or that YouTube Music publishes. Never the personal ones (LL and LM are what someone
+   * liked, WL what they saved for later): read with the server's cookies, those are the ones of the server's own account.
+   */
+  private static final Pattern YOUTUBE_LIST = Pattern.compile(
+    "(?:^|&)list=((?:PL|UU|OLAK5uy_|RDCLAK5uy_)[\\w-]{8,64})(?:&|$)");
   // Shared links may name a language first: /intl-id/album/...
   private static final Pattern SPOTIFY_PATH = Pattern.compile("^(?:/intl-[a-z-]+)?/(playlist|album)/([A-Za-z0-9]{22})/?$");
 

@@ -101,7 +101,7 @@ public class YtDlpService {
       command.add("--match-filter");
       command.add("duration<=" + maxDurationSeconds);
     }
-    if (cookiesPath != null && !cookiesPath.isBlank()) {
+    if (hasCookies() && isYouTubeVideo(url)) {
       command.add("--cookies");
       command.add(cookiesPath);
     }
@@ -309,6 +309,15 @@ public class YtDlpService {
     }
     command.add(searchTarget(source, query, count));
     return command;
+  }
+
+  /**
+   * The only links that get the server's cookies. Others may be personal pages, such as the liked videos at
+   * {@code /playlist?list=LL}, and would open those of the server's own account.
+   */
+  static boolean isYouTubeVideo(String url) {
+    String canonical = SourceUrls.canonicalize(url);
+    return canonical != null && canonical.startsWith(SourceUrls.YOUTUBE_WATCH_URL);
   }
 
   private boolean hasCookies() {

@@ -107,12 +107,12 @@ class PlaylistImportTest {
   @Test
   void previewEstimatesSizesAndKnowsWhatIsInTheLibrary() {
     ownSong(user, "bbbbbbbbbbb");
-    when(ytDlpService.listPlaylist("PLabc", 200)).thenReturn(new YtDlpService.ListedPlaylist("Mix", 250, List.of(
+    when(ytDlpService.listPlaylist("PLabc_-12345", 200)).thenReturn(new YtDlpService.ListedPlaylist("Mix", 250, List.of(
       listed("aaaaaaaaaaa", 200), listed("bbbbbbbbbbb", 100), listed("aaaaaaaaaaa", 200)
     )));
 
     PlaylistPreviewResponse preview = importService.preview(
-      new PlaylistPreviewRequest("https://music.youtube.com/playlist?list=PLabc"), user);
+      new PlaylistPreviewRequest("https://music.youtube.com/playlist?list=PLabc_-12345"), user);
 
     assertEquals("Mix", preview.getTitle());
     assertTrue(preview.isTruncated());
@@ -304,6 +304,22 @@ class PlaylistImportTest {
     assertTrue(result.isPaused());
     assertEquals(1, result.getDone());
     assertTrue(result.getFailures().isEmpty());
+  }
+
+  @Test
+  void picksASongUpAgainWhenSomethingBreaksHalfway() throws Exception {
+    when(ytDlpService.canReachYouTube()).thenThrow(new IllegalStateException("broken")).thenReturn(true);
+    doThrow(new VideoUnavailableException()).when(ytDlpService).download(anyString(), any(), anyBoolean());
+    importService.start(youtube(songs(3)), user);
+
+    for (int step = 0; step < 3; step++) {
+      worker.step();
+    }
+    assertEquals(1, itemRepository.findAll().stream().filter(item -> item.getStatus() == Status.RUNNING).count());
+    worker.step();
+
+    assertTrue(onlyImport(user).isFinished(), "otherwise the user could never import a playlist again");
+    assertEquals(3, onlyImport(user).getFailures().size());
   }
 
   @Test

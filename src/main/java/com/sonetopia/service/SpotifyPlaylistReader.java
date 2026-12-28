@@ -66,15 +66,20 @@ public class SpotifyPlaylistReader {
       throw unreadable(null);
     }
 
-    JsonNode entity;
+    JsonNode content;
     try {
-      entity = JSON.readTree(data.group(1)).at("/props/pageProps/state/data/entity");
+      content = JSON.readTree(data.group(1)).at("/props/pageProps");
     } catch (JacksonException exception) {
       throw unreadable(exception);
     }
+    if (content.path("status").asInt(200) == 404) {
+      throw notFound();
+    }
+    JsonNode entity = content.at("/state/data/entity");
     JsonNode tracks = entity.path("trackList");
     if (!tracks.isArray()) {
-      throw notFound();
+      // Not the fault of the playlist: the page is built differently than it used to be.
+      throw unreadable(null);
     }
 
     List<PlaylistSong> songs = new ArrayList<>();

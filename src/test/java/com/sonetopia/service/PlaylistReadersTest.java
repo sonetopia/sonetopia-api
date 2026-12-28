@@ -26,9 +26,12 @@ class PlaylistReadersTest {
     assertEquals(spotify, PlaylistLinks.parse(" https://open.spotify.com/intl-id/playlist/" + SPOTIFY_ID));
     assertEquals("album/" + SPOTIFY_ID, PlaylistLinks.parse("https://open.spotify.com/album/" + SPOTIFY_ID).orElseThrow().id());
 
-    Optional<PlaylistLink> youtube = Optional.of(new PlaylistLink(PlaylistSource.YOUTUBE, "PLabc_-123"));
-    assertEquals(youtube, PlaylistLinks.parse("https://music.youtube.com/playlist?list=PLabc_-123&si=x"));
-    assertEquals(youtube, PlaylistLinks.parse("https://www.youtube.com/playlist?si=x&list=PLabc_-123"));
+    Optional<PlaylistLink> youtube = Optional.of(new PlaylistLink(PlaylistSource.YOUTUBE, "PLabc_-12345"));
+    assertEquals(youtube, PlaylistLinks.parse("https://music.youtube.com/playlist?list=PLabc_-12345&si=x"));
+    assertEquals(youtube, PlaylistLinks.parse("https://www.youtube.com/playlist?si=x&list=PLabc_-12345"));
+    for (String id : List.of("OLAK5uy_lsoOWwQEuWN_um_Sp1nXBYb0qCNdM8Ns8", "RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs")) {
+      assertEquals(id, PlaylistLinks.parse("https://music.youtube.com/playlist?list=" + id).orElseThrow().id());
+    }
   }
 
   @Test
@@ -38,7 +41,13 @@ class PlaylistReadersTest {
       "https://youtu.be/jNQXAC9IVRw",
       "https://open.spotify.com/track/" + SPOTIFY_ID,
       "https://open.spotify.com/playlist/../../" + SPOTIFY_ID,
-      "https://notyoutube.com/playlist?list=PLabc",
+      "https://notyoutube.com/playlist?list=PLabc_-12345",
+      // Personal lists: with the server's cookies these would be those of the server's own account.
+      "https://www.youtube.com/playlist?list=LL",
+      "https://music.youtube.com/playlist?list=LM",
+      "https://www.youtube.com/playlist?list=WL",
+      "https://www.youtube.com/playlist?list=HL&x=PLabc_-12345",
+      "https://www.youtube.com/playlist?list=RDMM",
       "https://open.spotify.com.example.com/playlist/" + SPOTIFY_ID,
       "not a link"
     )) {
@@ -71,8 +80,10 @@ class PlaylistReadersTest {
       "<script id=\"__NEXT_DATA__\">{\"props\":{\"pageProps\":{\"status\":404}}}</script>"));
     assertEquals(422, missing.getStatusCode().value());
 
-    ResponseStatusException changed = assertThrows(ResponseStatusException.class, () -> SpotifyPlaylistReader.parse("<html></html>"));
-    assertEquals(502, changed.getStatusCode().value());
+    for (String page : List.of("<html></html>", "<script id=\"__NEXT_DATA__\">{\"props\":{\"pageProps\":{\"other\":{}}}}</script>")) {
+      ResponseStatusException changed = assertThrows(ResponseStatusException.class, () -> SpotifyPlaylistReader.parse(page));
+      assertEquals(502, changed.getStatusCode().value());
+    }
   }
 
   @Test
