@@ -82,6 +82,9 @@ public class YtDlpService {
     List<String> command = new ArrayList<>();
     command.add(executable);
     command.add("--no-playlist");
+    // A link to a playlist itself is not covered by that: without this, every song in it would be downloaded.
+    command.add("--playlist-items");
+    command.add("1");
     command.add("--no-progress");
     // Warnings stay on: they explain failures such as expired cookies or a broken JS challenge solver.
     command.add("-f");
@@ -239,6 +242,57 @@ public class YtDlpService {
       throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
     }
     return parseSearchResults(output, source.label(), count);
+  }
+
+  /** The songs of a public YouTube or YouTube Music playlist, at most {@code limit}, without downloading any. */
+  public ListedPlaylist listPlaylist(String playlistId, int limit) {
+    long timeout = Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS);
+    String output = runForOutput(playlistCommand(playlistId, limit, false), timeout, "listing of a playlist");
+    if (output == null && hasCookies()) {
+      output = runForOutput(playlistCommand(playlistId, limit, true), timeout, "listing of a playlist");
+    }
+    if (output == null) {
+      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This playlist is private or does not exist");
+    }
+    return parsePlaylist(output, limit);
+  }
+
+  private List<String> playlistCommand(String playlistId, int limit, boolean withCookies) {
+    List<String> command = new ArrayList<>(List.of(
+      executable, "--flat-playlist", "--dump-json", "--no-warnings", "--playlist-end", String.valueOf(limit)
+    ));
+    if (withCookies) {
+      command.add("--cookies");
+      command.add(cookiesPath);
+    }
+    command.add("https://www.youtube.com/playlist?list=" + playlistId);
+    return command;
+  }
+
+  /** @param total how many songs the playlist has, also those that are not listed */
+  public record ListedPlaylist(String title, int total, List<SearchResultResponse> songs) {}
+
+  static ListedPlaylist parsePlaylist(String output, int limit) {
+    String title = null;
+    int total = 0;
+    for (String line : output.split("\\R")) {
+      if (line.isBlank()) {
+        continue;
+      }
+      try {
+        JsonNode node = JSON.readTree(line);
+        title = firstText(node, "playlist_title", "playlist");
+        total = node.path("playlist_count").asInt(0);
+        break;
+      } catch (JacksonException exception) {
+        // not the line of a song
+      }
+    }
+    // Private and deleted videos are listed too, but without a length.
+    List<SearchResultResponse> songs = parseSearchResults(output, SearchSource.YOUTUBE.label(), limit).stream()
+      .filter(song -> song.getDuration() != null && song.getDuration() > 0)
+      .toList();
+    return new ListedPlaylist(title, total, songs);
   }
 
   private List<String> searchCommand(SearchSource source, String query, int count, boolean withCookies) {
