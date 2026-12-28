@@ -2,6 +2,7 @@ package com.sonetopia.service;
 
 import java.text.Normalizer;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -9,6 +10,7 @@ import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 
+import com.sonetopia.model.LibrarySong;
 import com.sonetopia.model.SearchResultResponse;
 import com.sonetopia.model.SearchSource;
 
@@ -34,6 +36,12 @@ public class SongMatcher {
     "acoustic", "demo", "mashup", "loop", "1 hour", "reaction", "tutorial", "parody", "bass boosted", "colors show"
   );
 
+  /** For the library: nobody hears back what was taken for the same song, so it has to be closer than a search result. */
+  private static final int MAX_IDENTICAL_DIFFERENCE_SECONDS = 3;
+  /** What uploads add to the name of a song without it being another recording. */
+  private static final Pattern DECORATION = Pattern.compile(
+    "\\b(?:official|audio|music|video|mv|m v|visuali[sz]er|lyrics?|lirik|hd|hq|4k|explicit|(?:\\d{4} )?remaster(?:ed)?(?: \\d{4})?(?: version)?)\\b");
+
   private final YtDlpService ytDlpService;
 
   /** The canonical link of the best match, or empty when nothing is surely this song. */
@@ -41,6 +49,44 @@ public class SongMatcher {
     String query = author == null || author.isBlank() ? title : title + " " + firstArtist(author);
     List<SearchResultResponse> candidates = ytDlpService.search(SearchSource.YOUTUBE, query, CANDIDATES);
     return best(title, author, duration, candidates).map(match -> SourceUrls.canonicalize(match.getUrl()));
+  }
+
+  /**
+   * The very same recording in the library, whichever upload it came from: "Joji - ATTENTION (Official Audio)" is
+   * "ATTENTION" by Joji when it is as long. A live version, a remix or a song whose name only sounds alike is not.
+   */
+  static Optional<LibrarySong> identical(String title, String author, Integer duration, List<LibrarySong> library) {
+    if (author == null || duration == null) {
+      return Optional.empty();
+    }
+    List<String> artists = artists(author);
+    String name = bareName(title, artists);
+    return library.stream()
+      .filter(song -> song.duration() != null && Math.abs(song.duration() - duration) <= MAX_IDENTICAL_DIFFERENCE_SECONDS)
+      .filter(song -> bareName(song.title(), artists).equals(name))
+      .filter(song -> artists.stream().anyMatch(artist ->
+        contains(words(song.author()), artist) || contains(words(song.title()), artist)))
+      .min(Comparator.comparingInt(song -> Math.abs(song.duration() - duration)));
+  }
+
+  /** The words of a title without its artists, guests and decoration, or all of them when nothing else is left. */
+  private static String bareName(String title, List<String> artists) {
+    if (title == null) {
+      return "";
+    }
+    String all = words(title);
+    String name = " " + words(FEATURING.matcher(title).replaceAll("")) + " ";
+    for (String artist : artists) {
+      name = name.replace(" " + artist + " ", " ");
+    }
+    name = DECORATION.matcher(name).replaceAll(" ").replaceAll(" +", " ").strip();
+    return name.isEmpty() ? all : name;
+  }
+
+  private static List<String> artists(String author) {
+    return author == null ? List.of() : Arrays.stream(author.split(",")).map(SongMatcher::words)
+      .map(artist -> artist.replaceAll(" topic$", ""))
+      .filter(artist -> !artist.isEmpty()).toList();
   }
 
   static Optional<SearchResultResponse> best(
@@ -84,8 +130,7 @@ public class SongMatcher {
       }
     }
 
-    List<String> artists = author == null ? List.of() : Arrays.stream(author.split(",")).map(SongMatcher::words)
-      .filter(artist -> !artist.isEmpty()).toList();
+    List<String> artists = artists(author);
     boolean isOwnChannel = artists.stream().anyMatch(artist -> isChannelOf(channel, artist));
     boolean isNamed = isOwnChannel || artists.stream().anyMatch(artist -> contains(video, artist));
     // Artists may be written in another script there, so the first results get the benefit of an exact length.

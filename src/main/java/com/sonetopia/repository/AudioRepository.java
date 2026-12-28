@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.sonetopia.entity.Audio;
 import com.sonetopia.entity.User;
+import com.sonetopia.model.LibrarySong;
 
 public interface AudioRepository extends JpaRepository<Audio, UUID>, JpaSpecificationExecutor<Audio> {
 
@@ -22,7 +23,10 @@ public interface AudioRepository extends JpaRepository<Audio, UUID>, JpaSpecific
 
   List<Audio> findByUserAndSourceUrlIn(User user, Collection<String> sourceUrls);
 
-  List<Audio> findByUserAndTitleInAndSourceUrlStartingWith(User user, Collection<String> titles, String prefix);
+  @Query("""
+    SELECT new com.sonetopia.model.LibrarySong(audio.id, audio.title, audio.author, audio.duration, audio.sourceUrl)
+    FROM Audio audio WHERE audio.user = :user ORDER BY audio.createdAt""")
+  List<LibrarySong> findLibrarySongs(User user);
 
   List<Audio> findBySourceUrlIsNull();
 

@@ -12,6 +12,7 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -162,16 +163,20 @@ public class PlaylistImportWorker implements ApplicationRunner, DisposableBean {
 
   private Turn importSong(Job job) throws Exception {
     String url = job.url();
-    boolean isSearched = url == null;
+    Optional<UUID> owned = importService.findInLibrary(job, url);
+    boolean isSearched = owned.isEmpty() && url == null;
     if (isSearched) {
       url = songMatcher.find(job.title(), job.author(), job.duration()).orElseThrow(SongNotFoundException::new);
       itemRepository.updateSourceUrl(job.itemId(), url);
+      owned = importService.findInLibrary(job, url);
     }
 
-    Optional<UUID> owned = importService.findInLibrary(job.user(), url);
     UUID audioId = owned.isPresent() ? owned.get() : download(job, url);
     try {
       playlistAudioService.add(job.playlistId(), audioId, job.user());
+    } catch (DataIntegrityViolationException exception) {
+      // Two songs of the playlist turned out to be the same one, which is in there already.
+      logger.info("'{}' is in playlist {} already", job.title(), job.playlistId());
     } catch (IllegalArgumentException exception) {
       // The playlist was deleted meanwhile, and the import with it. The song stays in the library.
       logger.info("Playlist {} is gone, its import ends here", job.playlistId());

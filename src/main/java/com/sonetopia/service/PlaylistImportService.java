@@ -2,9 +2,7 @@ package com.sonetopia.service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
@@ -20,12 +19,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.sonetopia.entity.Audio;
 import com.sonetopia.entity.Playlist;
 import com.sonetopia.entity.PlaylistImport;
 import com.sonetopia.entity.PlaylistImportItem;
 import com.sonetopia.entity.PlaylistImportItem.Status;
 import com.sonetopia.entity.User;
+import com.sonetopia.model.LibrarySong;
 import com.sonetopia.model.PlaylistImportResponse;
 import com.sonetopia.model.PlaylistPreviewRequest;
 import com.sonetopia.model.PlaylistPreviewResponse;
@@ -45,8 +44,6 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class PlaylistImportService {
 
-  /** New songs in one import. A longer one takes the server too long, and hardly fits in the quota. */
-  static final int MAX_SONGS = 50;
   static final int MAX_LISTED = 200;
 
   // YouTube's AAC takes about 16,200 bytes per second. Rounded up, so that what fits here also fits later.
@@ -63,6 +60,10 @@ public class PlaylistImportService {
   private final SpotifyPlaylistReader spotifyPlaylistReader;
   private final YouTubePause youTubePause;
 
+  /** Null when the setting is there but empty, which would keep the app from starting with an int. */
+  @Value("${spring.playlist-import.max-songs:0}")
+  private Integer configuredMaxSongs;
+
   public PlaylistPreviewResponse preview(PlaylistPreviewRequest request, User user) {
     validationService.validate(request);
     PlaylistLinks.PlaylistLink link = PlaylistLinks.parse(request.getUrl())
@@ -75,7 +76,7 @@ public class PlaylistImportService {
       SpotifyPlaylistReader.SpotifyPlaylist playlist = spotifyPlaylistReader.read(link.id());
       title = playlist.title();
       truncated = playlist.truncated();
-      listed = withLinksOfLibrary(user, playlist.songs());
+      listed = playlist.songs();
     } else {
       YtDlpService.ListedPlaylist playlist = ytDlpService.listPlaylist(link.id(), MAX_LISTED);
       title = playlist.title();
@@ -91,15 +92,17 @@ public class PlaylistImportService {
       throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This playlist has no songs to import");
     }
 
-    Set<String> owned = ownedUrls(user, listed);
+    List<LibrarySong> library = audioRepository.findLibrarySongs(user);
     List<PlaylistSong> songs = new ArrayList<>();
-    Set<String> seen = new HashSet<>();
+    Set<Object> seen = new HashSet<>();
     for (PlaylistSong song : listed) {
+      Optional<UUID> ownCopy = ownCopy(song, library);
+      boolean inLibrary = ownCopy.isPresent();
       // The same song twice would only be in the playlist once anyway.
-      if (song.getUrl() != null && !seen.add(song.getUrl())) {
+      Object identity = inLibrary ? ownCopy.get() : song.getUrl();
+      if (identity != null && !seen.add(identity)) {
         continue;
       }
-      boolean inLibrary = song.getUrl() != null && owned.contains(song.getUrl());
       songs.add(song.toBuilder()
         .inLibrary(inLibrary)
         .estimatedBytes(inLibrary ? 0 : estimatedBytes(song.getDuration()))
@@ -111,29 +114,15 @@ public class PlaylistImportService {
       .title(title == null || title.isBlank() ? "Imported playlist" : shorten(title))
       .songs(songs)
       .truncated(truncated)
-      .maxSongs(MAX_SONGS)
+      .maxSongs(maxSongs(configuredMaxSongs))
       .build();
-  }
-
-  /**
-   * Spotify gives no link to compare with the library. Songs imported from it keep its names though, so those that are
-   * there already are recognised by them, for example when a long playlist is imported in two goes.
-   */
-  private List<PlaylistSong> withLinksOfLibrary(User user, List<PlaylistSong> songs) {
-    Map<List<String>, String> urls = new HashMap<>();
-    audioRepository.findByUserAndTitleInAndSourceUrlStartingWith(
-      user, songs.stream().map(PlaylistSong::getTitle).toList(), SourceUrls.YOUTUBE_WATCH_URL
-    ).forEach(audio -> urls.put(Arrays.asList(audio.getTitle(), audio.getAuthor()), audio.getSourceUrl()));
-    return songs.stream()
-      .map(song -> song.toBuilder().url(urls.get(Arrays.asList(song.getTitle(), song.getAuthor()))).build())
-      .toList();
   }
 
   /** Creates the playlist, still empty, and queues its songs. */
   @Transactional
   public PlaylistImportResponse start(StartPlaylistImportRequest request, User user) {
     validationService.validate(request);
-    // What the browser says about a song is not trusted: the link decides whether it is in the library.
+    // What the browser says about being in the library or the size is not trusted.
     List<PlaylistSong> songs = request.getSongs().stream()
       .map(song -> song.toBuilder().url(song.getUrl() == null ? null : canonical(song.getUrl())).build())
       .toList();
@@ -141,11 +130,11 @@ public class PlaylistImportService {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Song has no link");
     }
 
-    Set<String> owned = ownedUrls(user, songs);
-    List<PlaylistSong> newSongs = songs.stream()
-      .filter(song -> song.getUrl() == null || !owned.contains(song.getUrl())).toList();
-    if (newSongs.size() > MAX_SONGS) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pick at most " + MAX_SONGS + " new songs");
+    List<LibrarySong> library = audioRepository.findLibrarySongs(user);
+    List<PlaylistSong> newSongs = songs.stream().filter(song -> ownCopy(song, library).isEmpty()).toList();
+    int maxSongs = maxSongs(configuredMaxSongs);
+    if (newSongs.size() > maxSongs) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pick at most " + maxSongs + " new songs");
     }
     if (importRepository.existsByUserAndFinishedAtIsNull(user)) {
       throw alreadyRunning();
@@ -278,8 +267,15 @@ public class PlaylistImportService {
     }
   }
 
-  Optional<UUID> findInLibrary(User user, String url) {
-    return audioRepository.findByUserAndSourceUrlIn(user, List.of(url)).stream().findFirst().map(Audio::getId);
+  Optional<UUID> findInLibrary(Job job, String url) {
+    PlaylistSong song = PlaylistSong.builder()
+      .title(job.title()).author(job.author()).duration(job.duration()).url(url).build();
+    return ownCopy(song, audioRepository.findLibrarySongs(job.user()));
+  }
+
+  /** New songs in one import. Without a limit of its own, all that a playlist lists. */
+  static int maxSongs(Integer configured) {
+    return configured == null || configured <= 0 ? MAX_LISTED : Math.min(configured, MAX_LISTED);
   }
 
   boolean hasRoomFor(Job job) {
@@ -319,12 +315,13 @@ public class PlaylistImportService {
     }
   }
 
-  private Set<String> ownedUrls(User user, List<PlaylistSong> songs) {
-    List<String> urls = songs.stream().map(PlaylistSong::getUrl).filter(url -> url != null).toList();
-    if (urls.isEmpty()) {
-      return Set.of();
-    }
-    return audioRepository.findByUserAndSourceUrlIn(user, urls).stream().map(Audio::getSourceUrl).collect(Collectors.toSet());
+  /** The user's own copy of a song: from the same video, or the same recording from anywhere else. */
+  private static Optional<UUID> ownCopy(PlaylistSong song, List<LibrarySong> library) {
+    return library.stream()
+      .filter(own -> song.getUrl() != null && song.getUrl().equals(own.sourceUrl()))
+      .findFirst()
+      .or(() -> SongMatcher.identical(song.getTitle(), song.getAuthor(), song.getDuration(), library))
+      .map(LibrarySong::id);
   }
 
   private static String canonical(String url) {

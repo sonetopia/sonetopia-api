@@ -171,9 +171,10 @@ class PlaylistImportTest {
   }
 
   @Test
-  void recognisesSpotifySongsThatWereImportedBefore() {
-    ownSong(user, "ddddddddddd", "Daylight", "Joji, Diplo");
-    ownSong(user, "eeeeeeeeeee", "Unknown", "Somebody else");
+  void recognisesSpotifySongsThatTheUserHasFromYouTube() {
+    ownSong(user, "ddddddddddd", "Joji & Diplo - Daylight (Official Audio)", "88rising", 165);
+    ownSong(user, "eeeeeeeeeee", "Unknown", "Somebody else", 100);
+    ownSong(createUser("other"), "fffffffffff", "Unknown", "Nobody", 100);
     when(spotifyPlaylistReader.read(anyString())).thenReturn(new SpotifyPlaylistReader.SpotifyPlaylist("Mix", List.of(
       PlaylistSong.builder().title("Daylight").author("Joji, Diplo").duration(164).build(),
       PlaylistSong.builder().title("Unknown").author("Nobody").duration(100).build()), false));
@@ -186,8 +187,32 @@ class PlaylistImportTest {
     importService.start(request(PlaylistSource.SPOTIFY, songs.get(0)), user);
     workThroughQueue();
     assertEquals(1, onlyImport(user).getDone());
-    assertEquals(2, audioRepository.count(), "nothing was downloaded again");
+    assertEquals(3, audioRepository.count(), "nothing was downloaded again");
     verify(ytDlpService, never()).search(any(), anyString(), anyInt());
+  }
+
+  @Test
+  void addsASongOnceWhenThePlaylistHasItTwice() {
+    ownSong(user, "ddddddddddd", "Daylight", "Joji", 164);
+    PlaylistSong single = PlaylistSong.builder().title("Daylight").author("Joji").duration(164).build();
+    PlaylistSong album = PlaylistSong.builder().title("Daylight").author("Joji, Diplo").duration(163).build();
+    when(spotifyPlaylistReader.read(anyString())).thenReturn(
+      new SpotifyPlaylistReader.SpotifyPlaylist("Mix", List.of(single, album), false));
+    assertEquals(1, importService.preview(
+      new PlaylistPreviewRequest("https://open.spotify.com/playlist/0123456789abcdefABCDEF"), user).getSongs().size());
+
+    UUID playlistId = importService.start(request(PlaylistSource.SPOTIFY, single, album), user).getPlaylistId();
+    workThroughQueue();
+    assertTrue(onlyImport(user).getFailures().isEmpty());
+    assertEquals(1, playlistAudioRepository.findByPlaylist_Id(playlistId).size());
+  }
+
+  @Test
+  void limitsNewSongsOnlyWhenThatIsConfigured() {
+    assertEquals(200, PlaylistImportService.maxSongs(null));
+    assertEquals(200, PlaylistImportService.maxSongs(0));
+    assertEquals(80, PlaylistImportService.maxSongs(80));
+    assertEquals(200, PlaylistImportService.maxSongs(1000));
   }
 
   @Test
@@ -397,15 +422,16 @@ class PlaylistImportTest {
   }
 
   private Audio ownSong(User owner, String videoId) {
-    return ownSong(owner, videoId, "Owned", null);
+    return ownSong(owner, videoId, "Owned", null, null);
   }
 
-  private Audio ownSong(User owner, String videoId, String title, String author) {
+  private Audio ownSong(User owner, String videoId, String title, String author, Integer duration) {
     Audio audio = new Audio();
     audio.setId(UUID.randomUUID());
     audio.setUser(owner);
     audio.setTitle(title);
     audio.setAuthor(author);
+    audio.setDuration(duration);
     audio.setStorageKey("owned-" + videoId);
     audio.setMimeType("audio/mp4");
     audio.setFileSize(1000L);

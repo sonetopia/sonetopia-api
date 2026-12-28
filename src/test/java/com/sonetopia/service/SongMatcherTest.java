@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import com.sonetopia.model.LibrarySong;
 import com.sonetopia.model.SearchResultResponse;
 
 class SongMatcherTest {
@@ -56,6 +58,52 @@ class SongMatcherTest {
     // The artist is written differently there: only believed for a top result of the very same length.
     assertBest("own", "First Love", "Hikaru Utada", 258, video("own", "宇多田ヒカル - First Love", "宇多田ヒカル", 258));
     assertNone("First Love", "Hikaru Utada", 258, video("other", "Some Band - First Love", "Some Band", 261));
+  }
+
+  @Test
+  void recognisesTheSameRecordingInTheLibraryWhateverItWasImportedFrom() {
+    for (LibrarySong own : List.of(
+      own("ATTENTION", "Joji", 129),
+      own("Joji - ATTENTION (Official Audio)", "88rising", 131),
+      own("Attention [Official Music Video] HD", "JojiVEVO, Joji", 127),
+      own("joji - attention (lyrics)", null, 129)
+    )) {
+      assertTrue(SongMatcher.identical("ATTENTION", "Joji", 129, List.of(own)).isPresent(), own.toString());
+    }
+    assertTrue(SongMatcher.identical("Hotel California - 2013 Remaster", "Eagles", 391,
+      List.of(own("Eagles - Hotel California", "Eagles", 391))).isPresent());
+    assertTrue(SongMatcher.identical("WHY AM I STILL IN LA (feat. Shlohmo & D33J)", "Joji, D33J, Shlohmo", 200,
+      List.of(own("WHY AM I STILL IN LA", "Joji", 200))).isPresent());
+    assertTrue(SongMatcher.identical("夜に駆ける", "YOASOBI", 261,
+      List.of(own("YOASOBI「夜に駆ける」 Official Music Video", "Ayase / YOASOBI", 262))).isPresent());
+  }
+
+  @Test
+  void doesNotTakeASimilarSongOfTheLibraryForTheSameOne() {
+    for (LibrarySong own : List.of(
+      own("Going Home", "Joji", 200),
+      own("Home (Live)", "Joji", 200),
+      own("Home (Slowed)", "Joji", 200),
+      own("Home - Acoustic", "Joji", 200),
+      own("Joji - Home (cover)", "Someone", 200),
+      own("Home", "Another Band", 200),
+      own("Home", null, 200),
+      own("Home", "Joji", 204),
+      own("Home", "Joji", null)
+    )) {
+      assertTrue(SongMatcher.identical("Home", "Joji", 200, List.of(own)).isEmpty(), own.toString());
+    }
+    assertTrue(SongMatcher.identical("Home", null, 200, List.of(own("Home", "Joji", 200))).isEmpty());
+  }
+
+  @Test
+  void takesTheClosestLengthOfTwoIdenticalSongs() {
+    LibrarySong closest = own("Home", "Joji", 201);
+    assertEquals(closest, SongMatcher.identical("Home", "Joji", 200, List.of(own("Home", "Joji", 203), closest)).orElseThrow());
+  }
+
+  private static LibrarySong own(String title, String author, Integer duration) {
+    return new LibrarySong(UUID.randomUUID(), title, author, duration, null);
   }
 
   private static void assertBest(String id, String title, String author, int duration, SearchResultResponse... candidates) {

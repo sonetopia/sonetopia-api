@@ -127,6 +127,7 @@ Access tokens are JWTs sent as `Authorization: Bearer ...`. The refresh token li
 | `YT_DLP_MAX_FILESIZE_MIB` | `100` | Max size, applied to the source stream and to the resulting file |
 | `YT_DLP_MAX_DURATION_SECONDS` | `0` | Max duration, `0` means unlimited. Rejects long videos before downloading anything |
 | `YT_DLP_PAUSE_SECONDS` | `5` | Pause between two videos of a playlist import or `--reformat-audio`: at least this long, at most twice as long |
+| `PLAYLIST_IMPORT_MAX_SONGS` | `0` | New songs in one [playlist import](#importing-a-playlist). `0` or empty means as many as the playlist lists: up to 200 from YouTube, 100 from Spotify |
 
 Imports are stored as M4A. YouTube already serves AAC, so the stream is kept as it is instead of being compressed a second time, at about 58 MB per hour of audio. A source that only has MP3 stays MP3, and anything else is converted to AAC at 192 kbps.
 
@@ -283,12 +284,13 @@ Without `source`, sources are tried in the order YouTube Music (songs only), You
 A link to a public YouTube, YouTube Music or Spotify playlist (or Spotify album) becomes a playlist in the library. A `watch?v=…&list=…` link is a song, not a playlist.
 
 1. `POST /api/v1/playlist-imports/preview` lists the songs, each with `estimatedBytes` and `inLibrary`. Nothing is downloaded or saved.
-2. `POST /api/v1/playlist-imports` takes the picked songs as the preview gave them. It answers at once with the new, still empty playlist. `400` for more than 50 songs that are not in the library yet, `409` while another import of the user is running, `507` when the estimate does not fit in the user's quota.
+2. `POST /api/v1/playlist-imports` takes the picked songs as the preview gave them. It answers at once with the new, still empty playlist. `400` for more new songs than `PLAYLIST_IMPORT_MAX_SONGS`, `409` while another import of the user is running, `507` when the estimate does not fit in the user's quota.
 3. The server works through the songs in the background. `GET /api/v1/playlist-imports` tells how far each import is and which songs failed. `retry` queues the failed ones again. `DELETE` stops an import or clears a finished one; the playlist and its songs stay.
 
 - **One song at a time, for all users together**, with a pause of `YT_DLP_PAUSE_SECONDS` to twice that in between, so YouTube has less reason to refuse the server. Users take turns song by song. 50 songs take roughly a quarter of an hour.
 - **Refused by YouTube:** after three failures in a row the server checks whether YouTube still answers. If not, all imports pause for 30 minutes (`paused`) and the songs keep their place.
-- **Restarts are harmless.** The queue is in the database, and a song that was interrupted starts over.
+- **Nothing to set up.** The worker starts with the app; there is no cron job. The queue is in the database, so restarts are harmless: a song that was interrupted starts over.
+- **No duplicates.** A song that the user has already is added to the new playlist without downloading it again: the same video, or the same recording from anywhere else, which means the same title and artist and at most 3 seconds difference in length. Live versions, covers and remixes count as other songs.
 - **Sizes are estimates**, 17 kB per second plus the cover. The quota is checked again before every song; when it is full, the rest of the import fails with "Storage is full".
 - **Spotify only provides the names.** They are read from the public embed page of the playlist, without an account or API key. Each song is then looked up on YouTube by title, artist and length (at most 5 seconds apart). Live versions, covers, remixes and the like are skipped unless the title asks for them. That page shows the first 100 songs, is not an official API, and its use is not something Spotify permits: it can change or be blocked at any time, and the preview then answers `502`.
 
