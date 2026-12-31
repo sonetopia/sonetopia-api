@@ -68,9 +68,9 @@ class UserCapacityServiceTest {
 
   @Test
   void saysHowFullItIs() {
-    assertEquals(new SeatsResponse(7, 1L, 4), service(10, 7, 2, 4).seats());
-    assertEquals(new SeatsResponse(12, 0L, 0), service(10, 12, 0).seats());
-    assertEquals(new SeatsResponse(5_000, null, 0), service(0, 5_000, 0).seats());
+    assertEquals(new SeatsResponse(7, 10L, 1L, 4), service(10, 7, 2, 4).seats());
+    assertEquals(new SeatsResponse(12, 10L, 0L, 0), service(10, 12, 0).seats());
+    assertEquals(new SeatsResponse(5_000, null, null, 0), service(0, 5_000, 0).seats());
   }
 
   @Test

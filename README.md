@@ -193,7 +193,7 @@ Authentication is required everywhere except `/health`, `/api/auth/**`, `/api/v1
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /api/auth/register`, `login`, `google`, `github`, `apple`, `refresh`, `logout`; `GET /api/auth/verify-email`; `POST /api/auth/resend-verification`; `GET /api/auth/seats` (public: how many `users`, `free` seats and people `waiting` there are) |
+| Auth | `POST /api/auth/register`, `login`, `google`, `github`, `apple`, `refresh`, `logout`; `GET /api/auth/verify-email`; `POST /api/auth/resend-verification`; `GET /api/auth/seats` (public: how many `users`, seats (`max` and `free`) and people `waiting` there are) |
 | Password | `POST /api/auth/forgot-password` (`email`), `POST /api/auth/reset-password` (`token`, `password`). The reset link is valid for one hour (`PASSWORD_RESET_EXPIRATION`, ms), works once, and signing out everywhere follows a reset. `forgot-password` answers the same for unknown emails and rate-limits per address with the verification-resend cooldown |
 | Me | `GET`, `PUT`, `DELETE /api/me`; `GET /api/me/storage` |
 | Audio | `POST /api/v1/audio` (multipart upload with optional `lyricsFile`, or JSON to save a fetched audio); `GET /api/v1/audio`; `GET`, `PUT`, `DELETE /api/v1/audio/{id}`; `GET`, `DELETE /api/v1/audio/{id}/cover` |
@@ -212,7 +212,7 @@ With `MAX_USERS` set, verified users take the seats.
 
 - **Seat available:** there are more free seats than people waiting. Sign-up works as before (verification email, then verified).
 - **No seat, or only enough for the people waiting:** nobody jumps the queue. The account is saved without a verification email, and sign-up, sign-in and the Google/GitHub/Apple flows answer `403` with a message starting `Registration is closed`. The web app turns that into its support dialog. People on the list are the rows with `email_verified_at` and `email_verification_sent_at` both `NULL`.
-- **Is it time to invite?** `curl https://sonetopia-api.luckyabdillah.com/api/auth/seats` answers `{"users": 102, "free": 98, "waiting": 0}` in `data`. Invite when both `free` and `waiting` are above zero. `free` leaves out the seats that a valid email reserves, and is `null` without a limit.
+- **Is it time to invite?** `curl https://sonetopia-api.luckyabdillah.com/api/auth/seats` answers `{"users": 102, "max": 200, "free": 98, "waiting": 0}` in `data`. Invite when both `free` and `waiting` are above zero. `free` leaves out the seats that a valid email reserves, and like `max` it is `null` without a limit.
 - **Making room:** raise `MAX_USERS` (or let seats free up), then run `--invite-waitlist`. It sends the verification email to the oldest entries, one per free seat. A valid email reserves its seat for 24 hours (`EMAIL_VERIFICATION_EXPIRATION`), so running the command twice never over-invites.
 - **Last check:** verifying re-checks the seats. If the seat was taken in the meantime, the person goes back on the list.
 

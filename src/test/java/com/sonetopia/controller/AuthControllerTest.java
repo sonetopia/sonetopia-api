@@ -130,6 +130,7 @@ public class AuthControllerTest {
       .andExpect(jsonPath("$.data.users").value(1))
       .andExpect(jsonPath("$.data.waiting").value(1))
       // the test profile has no limit
+      .andExpect(jsonPath("$.data.max").isEmpty())
       .andExpect(jsonPath("$.data.free").isEmpty());
   }
 

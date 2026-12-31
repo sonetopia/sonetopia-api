@@ -67,6 +67,7 @@ public class UserCapacityService {
   public SeatsResponse seats() {
     return new SeatsResponse(
       userRepository.countByEmailVerifiedAtIsNotNull(),
+      isCapped() ? maxUsers : null,
       isCapped() ? freeSeats() : null,
       waiting()
     );
