@@ -68,12 +68,17 @@ public class UserCapacityService {
     return new SeatsResponse(
       userRepository.countByEmailVerifiedAtIsNotNull(),
       isCapped() ? freeSeats() : null,
-      userRepository.countByEmailVerifiedAtIsNullAndEmailVerificationSentAtIsNull()
+      waiting()
     );
   }
 
+  /** A seat for someone who is not on the waiting list: one that is left after everybody on it. */
   public boolean hasFreeSeat() {
-    return freeSeats() > 0;
+    return freeSeats() > waiting();
+  }
+
+  private long waiting() {
+    return userRepository.countByEmailVerifiedAtIsNullAndEmailVerificationSentAtIsNull();
   }
 
   /** Last check when someone actually verifies: the verified count alone decides. */

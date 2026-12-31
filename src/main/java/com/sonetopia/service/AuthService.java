@@ -92,7 +92,7 @@ public class AuthService {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already exists");
     }
 
-    // No seat: the account is kept as a waiting list entry, without a verification email.
+    // No seat, or only as many as people are waiting for: the account is kept as a waiting list entry, without a verification email.
     boolean seat = capacityService.hasFreeSeat();
 
     LocalDateTime now = LocalDateTime.now();

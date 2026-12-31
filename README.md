@@ -210,8 +210,8 @@ The Swagger UI has the request and response schemas.
 
 With `MAX_USERS` set, verified users take the seats.
 
-- **Seat available:** sign-up works as before (verification email, then verified).
-- **No seat:** the account is saved without a verification email, and sign-up, sign-in and the Google/GitHub/Apple flows answer `403` with a message starting `Registration is closed`. The web app turns that into its support dialog. People on the list are the rows with `email_verified_at` and `email_verification_sent_at` both `NULL`.
+- **Seat available:** there are more free seats than people waiting. Sign-up works as before (verification email, then verified).
+- **No seat, or only enough for the people waiting:** nobody jumps the queue. The account is saved without a verification email, and sign-up, sign-in and the Google/GitHub/Apple flows answer `403` with a message starting `Registration is closed`. The web app turns that into its support dialog. People on the list are the rows with `email_verified_at` and `email_verification_sent_at` both `NULL`.
 - **Is it time to invite?** `curl https://sonetopia-api.luckyabdillah.com/api/auth/seats` answers `{"users": 102, "free": 98, "waiting": 0}` in `data`. Invite when both `free` and `waiting` are above zero. `free` leaves out the seats that a valid email reserves, and is `null` without a limit.
 - **Making room:** raise `MAX_USERS` (or let seats free up), then run `--invite-waitlist`. It sends the verification email to the oldest entries, one per free seat. A valid email reserves its seat for 24 hours (`EMAIL_VERIFICATION_EXPIRATION`), so running the command twice never over-invites.
 - **Last check:** verifying re-checks the seats. If the seat was taken in the meantime, the person goes back on the list.
