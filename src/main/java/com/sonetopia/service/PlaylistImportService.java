@@ -30,6 +30,7 @@ import com.sonetopia.model.PlaylistPreviewRequest;
 import com.sonetopia.model.PlaylistPreviewResponse;
 import com.sonetopia.model.PlaylistSong;
 import com.sonetopia.model.PlaylistSource;
+import com.sonetopia.model.SearchSource;
 import com.sonetopia.model.StartPlaylistImportRequest;
 import com.sonetopia.model.StorageUsageResponse;
 import com.sonetopia.repository.AudioRepository;
@@ -57,7 +58,7 @@ public class PlaylistImportService {
   private final StorageQuotaService storageQuotaService;
   private final ValidationService validationService;
   private final YtDlpService ytDlpService;
-  private final SpotifyPlaylistReader spotifyPlaylistReader;
+  private final SpotifyReader spotifyReader;
   private final YouTubePause youTubePause;
 
   /** Null when the setting is there but empty, which would keep the app from starting with an int. */
@@ -73,7 +74,7 @@ public class PlaylistImportService {
     boolean truncated;
     List<PlaylistSong> listed;
     if (link.source() == PlaylistSource.SPOTIFY) {
-      SpotifyPlaylistReader.SpotifyPlaylist playlist = spotifyPlaylistReader.read(link.id());
+      SpotifyReader.SpotifyPlaylist playlist = spotifyReader.read(link.id());
       title = playlist.title();
       truncated = playlist.truncated();
       listed = playlist.songs();
@@ -349,7 +350,8 @@ public class PlaylistImportService {
       .total(items.size())
       .done((int) items.stream().filter(item -> item.getStatus() == Status.DONE).count())
       .finished(finished)
-      .paused(!finished && youTubePause.isActive())
+      .paused(!finished && (youTubePause.isActive()
+        || playlistImport.getSource() == PlaylistSource.SPOTIFY && youTubePause.isActiveForSearch(SearchSource.YOUTUBE)))
       .failures(items.stream()
         .filter(item -> item.getStatus() == Status.FAILED)
         .map(item -> new PlaylistImportResponse.Failure(item.getTitle(), item.getAuthor(), item.getError()))

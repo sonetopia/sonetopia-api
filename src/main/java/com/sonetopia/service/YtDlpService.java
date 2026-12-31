@@ -41,7 +41,12 @@ public class YtDlpService {
   // The first video ever uploaded to YouTube, so it is not going away.
   private static final String KNOWN_VIDEO_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
   private static final List<String> UNAVAILABLE_MESSAGES = List.of(
-    "Video unavailable", "Private video", "This video has been removed", "This video is no longer available"
+    "Video unavailable", "This video is unavailable", "Private video", "This video has been removed",
+    "This video is no longer available"
+  );
+  private static final List<String> UNSUPPORTED_MESSAGES = List.of("Unsupported URL", "DRM protection");
+  private static final List<String> REFUSED_MESSAGES = List.of(
+    "HTTP Error 403", "HTTP Error 429", "not a bot", "try again later", "rate-limited"
   );
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -50,6 +55,7 @@ public class YtDlpService {
   private final String cookiesPath;
   private final long maxFilesizeMib;
   private final long maxDurationSeconds;
+  private final YouTubePause youTubePause;
 
   @Autowired
   public YtDlpService(
@@ -57,17 +63,19 @@ public class YtDlpService {
       @Value("${spring.yt-dlp.timeout-seconds:180}") long timeoutSeconds,
       @Value("${spring.yt-dlp.cookies-path:}") String cookiesPath,
       @Value("${spring.yt-dlp.max-filesize-mib:100}") long maxFilesizeMib,
-      @Value("${spring.yt-dlp.max-duration-seconds:0}") long maxDurationSeconds
+      @Value("${spring.yt-dlp.max-duration-seconds:0}") long maxDurationSeconds,
+      YouTubePause youTubePause
   ) {
     this.executable = executable;
     this.timeoutSeconds = timeoutSeconds;
     this.cookiesPath = cookiesPath;
     this.maxFilesizeMib = Math.max(1, maxFilesizeMib);
     this.maxDurationSeconds = Math.max(0, maxDurationSeconds);
+    this.youTubePause = youTubePause;
   }
 
   public YtDlpService(String executable, long timeoutSeconds, String cookiesPath) {
-    this(executable, timeoutSeconds, cookiesPath, 100, 0);
+    this(executable, timeoutSeconds, cookiesPath, 100, 0, new YouTubePause());
   }
 
   public YtDlpService(String executable, long timeoutSeconds) {
@@ -181,10 +189,16 @@ public class YtDlpService {
   }
 
   static ResponseStatusException failedDownloadException(String processOutput) {
-    // YouTube words a rate limit almost the same: "Video unavailable. This content isn't available, try again later."
-    boolean isRefused = processOutput.contains("try again later") || processOutput.contains("rate-limited");
-    if (!isRefused && UNAVAILABLE_MESSAGES.stream().anyMatch(processOutput::contains)) {
+    // First, because YouTube words a rate limit almost like a video that is gone:
+    // "Video unavailable. This content isn't available, try again later."
+    if (processOutput.contains("[youtube") && isRefused(processOutput)) {
+      return new YouTubeRefusedException();
+    }
+    if (UNAVAILABLE_MESSAGES.stream().anyMatch(processOutput::contains)) {
       return new VideoUnavailableException();
+    }
+    if (UNSUPPORTED_MESSAGES.stream().anyMatch(processOutput::contains)) {
+      return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This link is not supported");
     }
     return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Unable to fetch from the provided URL");
   }
@@ -198,7 +212,7 @@ public class YtDlpService {
     }
     command.add(KNOWN_VIDEO_URL);
     try {
-      return runForOutput(command, Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS), "check of YouTube") != null;
+      return runForOutput(command, Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS), "check of YouTube").isSuccess();
     } catch (ResponseStatusException exception) {
       return false;
     }
@@ -227,34 +241,56 @@ public class YtDlpService {
   /**
    * Runs one search against a single source and returns up to {@code count} tracks. Throws a 502
    * {@link ResponseStatusException} when the source fails or times out, so callers can fall back to
-   * another source; an empty list means the source answered with no tracks.
+   * another source; an empty list means the source answered with no tracks. After YouTube refused a search,
+   * the next ones fail at once for a while, without asking it (see {@link YouTubePause}).
    */
   public List<SearchResultResponse> search(SearchSource source, String query, int count) {
+    if (youTubePause.isActiveForSearch(source)) {
+      throw new YouTubeRefusedException();
+    }
     long timeout = Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS);
     // Search needs no login, and YouTube answers 403 to search requests carrying some account cookies,
     // so search anonymously first and only retry with cookies (e.g. when the server IP gets a bot check).
-    String output = runForOutput(searchCommand(source, query, count, false), timeout, "search via " + source.label());
-    if (output == null && hasCookies()) {
+    Output output = runForOutput(searchCommand(source, query, count, false), timeout, "search via " + source.label());
+    if (!output.isSuccess() && hasCookies()) {
       logger.info("Retrying yt-dlp search via {} with cookies", source.label());
       output = runForOutput(searchCommand(source, query, count, true), timeout, "search via " + source.label());
     }
-    if (output == null) {
-      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
+    if (!output.isSuccess()) {
+      throw failedSearchException(source, output.errors());
     }
-    return parseSearchResults(output, source.label(), count);
+    return parseSearchResults(output.text(), source.label(), count);
+  }
+
+  ResponseStatusException failedSearchException(SearchSource source, String errors) {
+    if (source == SearchSource.SOUNDCLOUD || !isRefused(errors)) {
+      return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
+    }
+    logger.warn("YouTube refuses searches of this server, {} is skipped for {} minutes",
+      source.label(), YouTubePause.SEARCH_LENGTH.toMinutes());
+    youTubePause.beginForSearch(source);
+    return new YouTubeRefusedException();
+  }
+
+  /** Only what made yt-dlp give up counts: a request that failed and was made up for is a warning. */
+  private static boolean isRefused(String processOutput) {
+    return processOutput.lines()
+      .filter(line -> line.startsWith("ERROR:"))
+      .anyMatch(line -> REFUSED_MESSAGES.stream().anyMatch(line::contains));
   }
 
   /** The songs of a public YouTube or YouTube Music playlist, at most {@code limit}, without downloading any. */
   public ListedPlaylist listPlaylist(String playlistId, int limit) {
     long timeout = Math.min(timeoutSeconds, SEARCH_TIMEOUT_SECONDS);
-    String output = runForOutput(playlistCommand(playlistId, limit, false), timeout, "listing of a playlist");
-    if (output == null && hasCookies()) {
+    Output output = runForOutput(playlistCommand(playlistId, limit, false), timeout, "listing of a playlist");
+    if (!output.isSuccess() && hasCookies()) {
       output = runForOutput(playlistCommand(playlistId, limit, true), timeout, "listing of a playlist");
     }
-    if (output == null) {
-      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This playlist is private or does not exist");
+    if (!output.isSuccess()) {
+      throw isRefused(output.errors()) ? new YouTubeRefusedException()
+        : new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This playlist is private or does not exist");
     }
-    return parsePlaylist(output, limit);
+    return parsePlaylist(output.text(), limit);
   }
 
   private List<String> playlistCommand(String playlistId, int limit, boolean withCookies) {
@@ -414,8 +450,10 @@ public class YtDlpService {
     return null;
   }
 
-  /** Returns stdout, or {@code null} when yt-dlp exits with an error (logged with its stderr). */
-  private String runForOutput(List<String> command, long timeout, String task) {
+  private record Output(boolean isSuccess, String text, String errors) {}
+
+  /** Not a success when yt-dlp exits with an error, which is logged. */
+  private Output runForOutput(List<String> command, long timeout, String task) {
     Process process;
     try {
       process = new ProcessBuilder(command).start();
@@ -459,9 +497,8 @@ public class YtDlpService {
     if (process.exitValue() != 0) {
       logger.warn("yt-dlp {} failed with exit code {}: {}",
         task, process.exitValue(), errors.join().strip());
-      return null;
     }
-    return output.join();
+    return new Output(process.exitValue() == 0, output.join(), errors.join());
   }
 
   private void validateUrl(String url) {

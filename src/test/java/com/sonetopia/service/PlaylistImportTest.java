@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,7 +78,7 @@ class PlaylistImportTest {
   @Autowired private UserRepository userRepository;
 
   @MockitoBean private YtDlpService ytDlpService;
-  @MockitoBean private SpotifyPlaylistReader spotifyPlaylistReader;
+  @MockitoBean private SpotifyReader spotifyReader;
   @MockitoBean private GithubOAuthClient githubOAuthClient;
 
   private PlaylistImportWorker worker;
@@ -171,11 +172,38 @@ class PlaylistImportTest {
   }
 
   @Test
+  void spotifySongsWaitWhileSearchesAreRefusedAndOtherImportsGoOn() {
+    User other = createUser("other");
+    when(ytDlpService.search(any(), anyString(), anyInt())).thenAnswer(call -> {
+      youTubePause.beginForSearch(SearchSource.YOUTUBE);
+      throw new YouTubeRefusedException();
+    });
+    importService.start(request(PlaylistSource.SPOTIFY,
+      PlaylistSong.builder().title("Daylight").author("Joji").duration(164).build()), user);
+    importService.start(youtube(song("aaaaaaaaaaa")), other);
+
+    worker.workOnNext();
+    worker.workOnNext();
+
+    PlaylistImportResponse waiting = onlyImport(user);
+    assertTrue(waiting.isPaused());
+    assertFalse(waiting.isFinished());
+    assertTrue(waiting.getFailures().isEmpty(), "nothing is wrong with the song");
+    assertEquals(1, onlyImport(other).getDone());
+
+    youTubePause.end();
+    reset(ytDlpService);
+    when(ytDlpService.search(any(), anyString(), anyInt())).thenReturn(List.of());
+    workThroughQueue();
+    assertEquals(List.of("Not found on YouTube"), errors(onlyImport(user)));
+  }
+
+  @Test
   void recognisesSpotifySongsThatTheUserHasFromYouTube() {
     ownSong(user, "ddddddddddd", "Joji & Diplo - Daylight (Official Audio)", "88rising", 165);
     ownSong(user, "eeeeeeeeeee", "Unknown", "Somebody else", 100);
     ownSong(createUser("other"), "fffffffffff", "Unknown", "Nobody", 100);
-    when(spotifyPlaylistReader.read(anyString())).thenReturn(new SpotifyPlaylistReader.SpotifyPlaylist("Mix", List.of(
+    when(spotifyReader.read(anyString())).thenReturn(new SpotifyReader.SpotifyPlaylist("Mix", List.of(
       PlaylistSong.builder().title("Daylight").author("Joji, Diplo").duration(164).build(),
       PlaylistSong.builder().title("Unknown").author("Nobody").duration(100).build()), false));
 
@@ -196,8 +224,8 @@ class PlaylistImportTest {
     ownSong(user, "ddddddddddd", "Daylight", "Joji", 164);
     PlaylistSong single = PlaylistSong.builder().title("Daylight").author("Joji").duration(164).build();
     PlaylistSong album = PlaylistSong.builder().title("Daylight").author("Joji, Diplo").duration(163).build();
-    when(spotifyPlaylistReader.read(anyString())).thenReturn(
-      new SpotifyPlaylistReader.SpotifyPlaylist("Mix", List.of(single, album), false));
+    when(spotifyReader.read(anyString())).thenReturn(
+      new SpotifyReader.SpotifyPlaylist("Mix", List.of(single, album), false));
     assertEquals(1, importService.preview(
       new PlaylistPreviewRequest("https://open.spotify.com/playlist/0123456789abcdefABCDEF"), user).getSongs().size());
 

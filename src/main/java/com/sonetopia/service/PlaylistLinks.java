@@ -17,8 +17,10 @@ public final class PlaylistLinks {
    */
   private static final Pattern YOUTUBE_LIST = Pattern.compile(
     "(?:^|&)list=((?:PL|UU|OLAK5uy_|RDCLAK5uy_)[\\w-]{8,64})(?:&|$)");
+  private static final String SPOTIFY_HOST = "open.spotify.com";
+  private static final String SPOTIFY_SONG = "track/";
   // Shared links may name a language first: /intl-id/album/...
-  private static final Pattern SPOTIFY_PATH = Pattern.compile("^(?:/intl-[a-z-]+)?/(playlist|album)/([A-Za-z0-9]{22})/?$");
+  private static final Pattern SPOTIFY_PATH = Pattern.compile("^(?:/intl-[a-z-]+)?/(playlist|album|track)/([A-Za-z0-9]{22})/?$");
 
   private PlaylistLinks() {}
 
@@ -30,22 +32,15 @@ public final class PlaylistLinks {
    * ({@code watch?v=...&list=...}) is a song.
    */
   public static Optional<PlaylistLink> parse(String url) {
-    URI uri;
-    try {
-      uri = URI.create(url.trim());
-    } catch (IllegalArgumentException exception) {
-      return Optional.empty();
-    }
-    if (uri.getHost() == null || uri.getRawPath() == null) {
+    URI uri = uri(url);
+    if (uri == null) {
       return Optional.empty();
     }
 
     String host = uri.getHost().toLowerCase(Locale.ROOT);
-    if (host.equals("open.spotify.com")) {
-      Matcher path = SPOTIFY_PATH.matcher(uri.getRawPath());
-      return path.matches()
-        ? Optional.of(new PlaylistLink(PlaylistSource.SPOTIFY, path.group(1) + "/" + path.group(2)))
-        : Optional.empty();
+    if (host.equals(SPOTIFY_HOST)) {
+      return spotifyId(uri).filter(id -> !id.startsWith(SPOTIFY_SONG))
+        .map(id -> new PlaylistLink(PlaylistSource.SPOTIFY, id));
     }
     if ((host.equals("youtube.com") || host.endsWith(".youtube.com"))
         && uri.getRawPath().equals("/playlist") && uri.getRawQuery() != null) {
@@ -55,5 +50,28 @@ public final class PlaylistLinks {
         : Optional.empty();
     }
     return Optional.empty();
+  }
+
+  /** The id of a single song on Spotify with its kind in front, e.g. {@code track/11dFghVXANMlKmJXsNCbNl}. */
+  public static Optional<String> parseSpotifySong(String url) {
+    URI uri = uri(url);
+    return uri == null || !uri.getHost().equalsIgnoreCase(SPOTIFY_HOST)
+      ? Optional.empty()
+      : spotifyId(uri).filter(id -> id.startsWith(SPOTIFY_SONG));
+  }
+
+  private static Optional<String> spotifyId(URI uri) {
+    Matcher path = SPOTIFY_PATH.matcher(uri.getRawPath());
+    return path.matches() ? Optional.of(path.group(1) + "/" + path.group(2)) : Optional.empty();
+  }
+
+  /** Null when it has no host and path. */
+  private static URI uri(String url) {
+    try {
+      URI uri = URI.create(url.trim());
+      return uri.getHost() == null || uri.getRawPath() == null ? null : uri;
+    } catch (IllegalArgumentException exception) {
+      return null;
+    }
   }
 }

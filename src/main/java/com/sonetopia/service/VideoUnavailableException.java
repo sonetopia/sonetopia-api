@@ -7,6 +7,6 @@ import org.springframework.web.server.ResponseStatusException;
 public class VideoUnavailableException extends ResponseStatusException {
 
   public VideoUnavailableException() {
-    super(HttpStatus.UNPROCESSABLE_CONTENT, "Unable to fetch from the provided URL");
+    super(HttpStatus.UNPROCESSABLE_CONTENT, "This video is not available");
   }
 }

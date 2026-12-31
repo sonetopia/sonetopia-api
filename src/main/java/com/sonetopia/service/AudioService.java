@@ -30,6 +30,7 @@ import com.sonetopia.model.CreateAudioFromTempRequest;
 import com.sonetopia.model.FetchAudioRequest;
 import com.sonetopia.model.FetchedAudioResponse;
 import com.sonetopia.model.LyricsFileResponse;
+import com.sonetopia.model.PlaylistSong;
 import com.sonetopia.model.UpdateAudioRequest;
 import com.sonetopia.model.UpdateLyricsRequest;
 import com.sonetopia.repository.AudioRepository;
@@ -56,6 +57,12 @@ public class AudioService {
 
   @Autowired
   private YtDlpService ytDlpService;
+
+  @Autowired
+  private SpotifyReader spotifyReader;
+
+  @Autowired
+  private SongMatcher songMatcher;
 
   @Value("${spring.storage.temp-audio-ttl-minutes:60}")
   private long tempAudioTtlMinutes;
@@ -166,11 +173,18 @@ public class AudioService {
     validationService.validate(request);
     localAudioStorageService.cleanupExpiredTempAudio(Duration.ofMinutes(tempAudioTtlMinutes));
 
+    // Spotify only gives the name of the song. The audio is that of the same song on YouTube.
+    PlaylistSong spotifySong = PlaylistLinks.parseSpotifySong(request.getUrl()).map(spotifyReader::readSong).orElse(null);
+    String url = spotifySong == null ? request.getUrl() : songMatcher
+      .find(spotifySong.getTitle(), spotifySong.getAuthor(), spotifySong.getDuration())
+      .orElseThrow(() -> new ResponseStatusException(
+        HttpStatus.UNPROCESSABLE_CONTENT, "This song was not found on YouTube"));
+
     UUID tempId = UUID.randomUUID();
     Path tempDirectory = localAudioStorageService.createTempAudioDirectory(user.getId(), tempId);
 
     try {
-      Path audioPath = ytDlpService.download(request.getUrl(), tempDirectory, request.isWithThumbnail());
+      Path audioPath = ytDlpService.download(url, tempDirectory, request.isWithThumbnail());
       AudioMetadata metadata;
       try {
         metadata = audioMetadataService.read(audioPath);
@@ -182,7 +196,7 @@ public class AudioService {
         );
       }
 
-      String sourceUrl = SourceUrls.canonicalize(request.getUrl());
+      String sourceUrl = SourceUrls.canonicalize(url);
       if (sourceUrl != null) {
         localAudioStorageService.writeTempSourceUrl(user.getId(), tempId, sourceUrl);
       }
@@ -193,8 +207,9 @@ public class AudioService {
 
       return FetchedAudioResponse.builder()
         .tempId(tempId)
-        .title(metadata.title() != null ? metadata.title() : "Untitled")
-        .author(metadata.author())
+        // Spotify's own names are cleaner than those of a video.
+        .title(spotifySong != null ? spotifySong.getTitle() : metadata.title() != null ? metadata.title() : "Untitled")
+        .author(spotifySong != null ? spotifySong.getAuthor() : metadata.author())
         .album(metadata.album())
         .year(metadata.year())
         .duration(metadata.duration())

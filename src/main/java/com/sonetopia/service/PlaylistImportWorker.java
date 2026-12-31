@@ -153,6 +153,9 @@ public class PlaylistImportWorker implements ApplicationRunner, DisposableBean {
       // YouTube answered, so this is no sign of being refused.
       failuresInARow.clear();
       importService.settle(job, Status.FAILED, NOT_FOUND);
+    } catch (SearchRefusedException exception) {
+      // Only songs that have to be looked up wait for this. Those of other imports get their turn meanwhile.
+      importService.requeue(List.of(job));
     } catch (Exception exception) {
       if (isStopping) {
         // Stays marked as running, and is queued again when the app starts.
@@ -174,7 +177,11 @@ public class PlaylistImportWorker implements ApplicationRunner, DisposableBean {
     Optional<UUID> owned = importService.findInLibrary(job, url);
     boolean isSearched = owned.isEmpty() && url == null;
     if (isSearched) {
-      url = songMatcher.find(job.title(), job.author(), job.duration()).orElseThrow(SongNotFoundException::new);
+      try {
+        url = songMatcher.find(job.title(), job.author(), job.duration()).orElseThrow(SongNotFoundException::new);
+      } catch (YouTubeRefusedException exception) {
+        throw new SearchRefusedException();
+      }
       itemRepository.updateSourceUrl(job.itemId(), url);
       owned = importService.findInLibrary(job, url);
     }
@@ -232,4 +239,6 @@ public class PlaylistImportWorker implements ApplicationRunner, DisposableBean {
   }
 
   private static class SongNotFoundException extends RuntimeException {}
+
+  private static class SearchRefusedException extends RuntimeException {}
 }
