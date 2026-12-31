@@ -112,6 +112,29 @@ public class AuthControllerTest {
   }
 
   @Test
+  void anyoneCanSeeHowFullItIs() throws Exception {
+    LocalDateTime now = LocalDateTime.now();
+    User waiting = new User();
+    waiting.setUsername("waiting");
+    waiting.setName("Waiting");
+    waiting.setEmail("waiting@gmail.com");
+    waiting.setStorageUsed(0L);
+    waiting.setIsAdmin(false);
+    waiting.setCreatedAt(now);
+    waiting.setUpdatedAt(now);
+    userRepository.save(waiting);
+
+    mockMvc.perform(get("/api/auth/seats"))
+      .andExpect(status().isOk())
+      .andExpect(header().string("Cache-Control", "max-age=60, public"))
+      .andExpect(jsonPath("$.data.users").value(1))
+      .andExpect(jsonPath("$.data.waiting").value(1))
+      // the test profile has no limit
+      .andExpect(jsonPath("$.data.max").isEmpty())
+      .andExpect(jsonPath("$.data.free").isEmpty());
+  }
+
+  @Test
   void testRegisterSuccess() throws Exception {
     RegisterRequest request = RegisterRequest.builder()
         .name("New User")

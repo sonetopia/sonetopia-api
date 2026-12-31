@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.sonetopia.entity.User;
+import com.sonetopia.model.SeatsResponse;
 import com.sonetopia.repository.UserRepository;
 
 /**
@@ -63,8 +64,22 @@ public class UserCapacityService {
     return Math.max(0L, maxUsers - taken);
   }
 
+  public SeatsResponse seats() {
+    return new SeatsResponse(
+      userRepository.countByEmailVerifiedAtIsNotNull(),
+      isCapped() ? maxUsers : null,
+      isCapped() ? freeSeats() : null,
+      waiting()
+    );
+  }
+
+  /** A seat for someone who is not on the waiting list: one that is left after everybody on it. */
   public boolean hasFreeSeat() {
-    return freeSeats() > 0;
+    return freeSeats() > waiting();
+  }
+
+  private long waiting() {
+    return userRepository.countByEmailVerifiedAtIsNullAndEmailVerificationSentAtIsNull();
   }
 
   /** Last check when someone actually verifies: the verified count alone decides. */

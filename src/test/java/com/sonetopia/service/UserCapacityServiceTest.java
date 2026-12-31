@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
 
 import com.sonetopia.entity.User;
+import com.sonetopia.model.SeatsResponse;
 import com.sonetopia.repository.UserRepository;
 
 class UserCapacityServiceTest {
@@ -19,9 +20,14 @@ class UserCapacityServiceTest {
   private static final long DAY_MS = 86_400_000L;
 
   private UserCapacityService service(long max, long verified, long reserved) {
+    return service(max, verified, reserved, 0);
+  }
+
+  private UserCapacityService service(long max, long verified, long reserved, long waiting) {
     UserRepository repository = mock(UserRepository.class);
     when(repository.countByEmailVerifiedAtIsNotNull()).thenReturn(verified);
     when(repository.countByEmailVerifiedAtIsNullAndEmailVerificationSentAtAfter(any())).thenReturn(reserved);
+    when(repository.countByEmailVerifiedAtIsNullAndEmailVerificationSentAtIsNull()).thenReturn(waiting);
     return new UserCapacityService(repository, max, DAY_MS);
   }
 
@@ -38,6 +44,16 @@ class UserCapacityServiceTest {
   }
 
   @Test
+  void newcomersOnlyGetWhatTheWaitingListLeaves() {
+    assertFalse(service(10, 7, 0, 5).hasFreeSeat());
+    assertFalse(service(10, 7, 0, 3).hasFreeSeat());
+    assertTrue(service(10, 7, 0, 2).hasFreeSeat());
+    // the invite command still sees every free seat
+    assertEquals(3, service(10, 7, 0, 5).freeSeats());
+    assertTrue(service(0, 7, 0, 5).hasFreeSeat());
+  }
+
+  @Test
   void verifyingOnlyLooksAtVerifiedUsers() {
     assertTrue(service(10, 9, 5).canVerify());
     assertFalse(service(10, 10, 0).canVerify());
@@ -48,6 +64,13 @@ class UserCapacityServiceTest {
     UserCapacityService service = service(0, 5_000, 0);
     assertTrue(service.hasFreeSeat());
     assertTrue(service.canVerify());
+  }
+
+  @Test
+  void saysHowFullItIs() {
+    assertEquals(new SeatsResponse(7, 10L, 1L, 4), service(10, 7, 2, 4).seats());
+    assertEquals(new SeatsResponse(12, 10L, 0L, 0), service(10, 12, 0).seats());
+    assertEquals(new SeatsResponse(5_000, null, null, 0), service(0, 5_000, 0).seats());
   }
 
   @Test

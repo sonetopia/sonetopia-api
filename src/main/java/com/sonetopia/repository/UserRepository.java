@@ -33,6 +33,8 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
 
   long countByEmailVerifiedAtIsNullAndEmailVerificationSentAtAfter(LocalDateTime cutoff);
 
+  long countByEmailVerifiedAtIsNullAndEmailVerificationSentAtIsNull();
+
   /** The waiting list, longest wait first. */
   List<User> findByEmailVerifiedAtIsNullAndEmailVerificationSentAtIsNullOrderByCreatedAtAsc();
 

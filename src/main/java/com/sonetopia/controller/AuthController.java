@@ -4,8 +4,10 @@ import java.time.Duration;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.CookieValue;
@@ -23,8 +25,10 @@ import com.sonetopia.model.GoogleLoginRequest;
 import com.sonetopia.model.LoginRequest;
 import com.sonetopia.model.RegisterRequest;
 import com.sonetopia.model.ResendVerificationRequest;
+import com.sonetopia.model.SeatsResponse;
 import com.sonetopia.model.WebResponse;
 import com.sonetopia.service.AuthService;
+import com.sonetopia.service.UserCapacityService;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -38,6 +42,9 @@ public class AuthController {
 
   @Autowired
   private AuthService authService;
+
+  @Autowired
+  private UserCapacityService capacityService;
 
   @Value("${app.auth.refresh-cookie-same-site:Lax}")
   private String refreshCookieSameSite;
@@ -105,6 +112,14 @@ public class AuthController {
     authService.logout(refreshToken);
     clearRefreshCookie(httpRequest, httpResponse);
     return WebResponse.<String>builder().data("Logged out successfully").build();
+  }
+
+  /** Public, and the same for everyone, so a browser may keep it for a minute. */
+  @GetMapping(path = "/seats", produces = "application/json")
+  public ResponseEntity<WebResponse<SeatsResponse>> seats() {
+    return ResponseEntity.ok()
+      .cacheControl(CacheControl.maxAge(Duration.ofMinutes(1)).cachePublic())
+      .body(WebResponse.<SeatsResponse>builder().data(capacityService.seats()).build());
   }
 
   @GetMapping(path = "/verify-email", produces = "application/json")
