@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -27,7 +28,7 @@ import com.sonetopia.repository.AudioRepository;
  *
  * <p>yt-dlp returns results in a different order on every call, so a page can not be fetched on its
  * own: that would repeat or skip tracks. Instead a window of {@value #WINDOW_SIZE} results is fetched
- * once per source and query, kept briefly in memory, and pages are slices of that window.
+ * once per source and query, kept in memory for a while, and pages are slices of that window.
  */
 @Service
 public class SearchService {
@@ -35,8 +36,9 @@ public class SearchService {
   static final int WINDOW_SIZE = 50;
   static final int MAX_PAGE_SIZE = 20;
   static final int MAX_QUERY_LENGTH = 200;
-  static final Duration CACHE_TTL = Duration.ofMinutes(5);
-  static final int MAX_CACHE_ENTRIES = 100;
+  /** Long, because every search that is answered from here is one less for YouTube to refuse. */
+  static final Duration CACHE_TTL = Duration.ofHours(1);
+  static final int MAX_CACHE_ENTRIES = 300;
 
   private final YtDlpService ytDlpService;
   private final AudioRepository audioRepository;
@@ -137,7 +139,9 @@ public class SearchService {
     if (cache.size() >= MAX_CACHE_ENTRIES) {
       cache.values().removeIf(entry -> !entry.expiresAt().isAfter(now));
       if (cache.size() >= MAX_CACHE_ENTRIES) {
-        cache.clear();
+        cache.entrySet().stream()
+          .min(Map.Entry.comparingByValue(Comparator.comparing(CachedWindow::expiresAt)))
+          .ifPresent(oldest -> cache.remove(oldest.getKey()));
       }
     }
     cache.put(key, new CachedWindow(results, now.plus(CACHE_TTL)));

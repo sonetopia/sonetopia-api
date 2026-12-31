@@ -14,6 +14,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -168,6 +169,33 @@ class PlaylistImportTest {
     assertEquals("Daylight", audio.getTitle());
     assertEquals("Joji, Diplo", audio.getAuthor());
     assertEquals(SourceUrls.YOUTUBE_WATCH_URL + "ddddddddddd", audio.getSourceUrl());
+  }
+
+  @Test
+  void spotifySongsWaitWhileSearchesAreRefusedAndOtherImportsGoOn() {
+    User other = createUser("other");
+    when(ytDlpService.search(any(), anyString(), anyInt())).thenAnswer(call -> {
+      youTubePause.beginForSearch(SearchSource.YOUTUBE);
+      throw new YouTubeRefusedException();
+    });
+    importService.start(request(PlaylistSource.SPOTIFY,
+      PlaylistSong.builder().title("Daylight").author("Joji").duration(164).build()), user);
+    importService.start(youtube(song("aaaaaaaaaaa")), other);
+
+    worker.workOnNext();
+    worker.workOnNext();
+
+    PlaylistImportResponse waiting = onlyImport(user);
+    assertTrue(waiting.isPaused());
+    assertFalse(waiting.isFinished());
+    assertTrue(waiting.getFailures().isEmpty(), "nothing is wrong with the song");
+    assertEquals(1, onlyImport(other).getDone());
+
+    youTubePause.end();
+    reset(ytDlpService);
+    when(ytDlpService.search(any(), anyString(), anyInt())).thenReturn(List.of());
+    workThroughQueue();
+    assertEquals(List.of("Not found on YouTube"), errors(onlyImport(user)));
   }
 
   @Test

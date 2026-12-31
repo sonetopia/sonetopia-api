@@ -251,6 +251,8 @@ GET /api/v1/audio/search?q=coldplay&limit=10&offset=0&source=youtube_music
 
 Without `source`, sources are tried in the order YouTube Music (songs only), YouTube, SoundCloud, and the first one with results wins. With `source`, only that source is used.
 
+YouTube refuses the searches of a server now and then (`403`). YouTube Music or YouTube is then skipped for 10 minutes, so searches go on to the next source at once and YouTube gets fewer requests to refuse. Searches that are cached still work.
+
 ```json
 {
   "data": {
@@ -275,7 +277,7 @@ Without `source`, sources are tried in the order YouTube Music (songs only), You
 }
 ```
 
-- **Load more:** while `hasMore` is `true`, request again with `offset` increased by `limit` and the `source` from the previous response. The first search fetches a window of 50 results and caches it for 5 minutes, so later pages are instant and consistent (yt-dlp returns results in a different order on every call, so each page cannot be fetched on its own).
+- **Load more:** while `hasMore` is `true`, request again with `offset` increased by `limit` and the `source` from the previous response. The first search fetches a window of 50 results and caches it for an hour, so later pages are instant and consistent (yt-dlp returns results in a different order on every call, so each page cannot be fetched on its own).
 - **`inLibrary` / `libraryAudioId`** tell whether the user already imported that URL.
 - **`uploader` and `duration` are usually `null` for YouTube Music.** yt-dlp's fast search mode does not return them for that source. The artist and duration become known once the audio is fetched.
 
@@ -288,7 +290,7 @@ A link to a public YouTube, YouTube Music or Spotify playlist (or Spotify album)
 3. The server works through the songs in the background. `GET /api/v1/playlist-imports` tells how far each import is and which songs failed. `retry` queues the failed ones again. `DELETE` stops an import or clears a finished one; the playlist and its songs stay.
 
 - **One song at a time, for all users together**, with a pause of `YT_DLP_PAUSE_SECONDS` to twice that in between, so YouTube has less reason to refuse the server. Users take turns song by song. 50 songs take roughly a quarter of an hour.
-- **Refused by YouTube:** after three failures in a row the server checks whether YouTube still answers. If not, all imports pause for 30 minutes (`paused`) and the songs keep their place.
+- **Refused by YouTube:** after three failures in a row the server checks whether YouTube still answers. If not, all imports pause for 30 minutes (`paused`) and the songs keep their place. When only searches are refused, just the Spotify songs wait, because they have to be looked up.
 - **Nothing to set up.** The worker starts with the app; there is no cron job. The queue is in the database, so restarts are harmless: a song that was interrupted starts over.
 - **No duplicates.** A song that the user has already is added to the new playlist without downloading it again: the same video, or the same recording from anywhere else, which means the same title and artist and at most 3 seconds difference in length. Live versions, covers and remixes count as other songs.
 - **Sizes are estimates**, 17 kB per second plus the cover. The quota is checked again before every song; when it is full, the rest of the import fails with "Storage is full".
@@ -609,7 +611,7 @@ After a reload, connections that are already open (for example a browser tab tha
 | `422` `"Audio file must not exceed N MiB"` | The audio is over `YT_DLP_MAX_FILESIZE_MIB` |
 | `422` `"Audio duration must not exceed N minutes"` | The video is over `YT_DLP_MAX_DURATION_SECONDS` |
 | `422` `"Unable to fetch from the provided URL"` | yt-dlp failed for another reason. Look for `yt-dlp failed for` or `yt-dlp produced no audio file` in `sudo journalctl -u sonetopia-api.service`. Common causes are an outdated yt-dlp or expired cookies |
-| `502` `"Search is currently unavailable"` | Every search source failed. The reason is logged after `yt-dlp search via ... failed with exit code`. Search runs without cookies first (YouTube can answer `403` to searches that carry account cookies) and retries with cookies only if that fails |
+| `502` `"Search is currently unavailable"` | Every search source failed. The reason is logged after `yt-dlp search via ... failed with exit code`. Search runs without cookies first (YouTube can answer `403` to searches that carry account cookies) and retries with cookies only if that fails. `YouTube refuses searches of this server` means that a source is skipped for 10 minutes |
 | `Requested format is not available` in the log, with a `[jsc]` / `challenge solving failed` warning | yt-dlp's JS challenge solver does not work with the installed deno. Update yt-dlp (use the standalone `yt-dlp_linux` binary, not the Python zipapp) and deno |
 | A song shows the wrong length, or seeking lands in the wrong place | An MP3 that does not say how long it is, stored before the API corrected those. Run `--fix-mp3-durations` (see [Correcting the length of MP3s](#correcting-the-length-of-mp3s)) |
 | An admin command starts the app but prints nothing | The jar in `releases/` does not contain the command yet. Deploy first (see [Running a command on the server](#running-a-command-on-the-server)) |

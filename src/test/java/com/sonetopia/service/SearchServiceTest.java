@@ -134,6 +134,21 @@ class SearchServiceTest {
   }
 
   @Test
+  void aFullCacheOnlyForgetsItsOldestSearch() {
+    when(ytDlpService.search(eq(SearchSource.YOUTUBE_MUSIC), anyString(), anyInt()))
+      .thenReturn(tracks("youtube_music", 5));
+
+    for (int query = 0; query <= SearchService.MAX_CACHE_ENTRIES; query++) {
+      service.search(user, "query " + query, null, 10, 0);
+      clock.advance(Duration.ofSeconds(1));
+    }
+    service.search(user, "query 1", null, 10, 0);
+    verify(ytDlpService, times(1)).search(any(), eq("query 1"), anyInt());
+    service.search(user, "query 0", null, 10, 0);
+    verify(ytDlpService, times(2)).search(any(), eq("query 0"), anyInt());
+  }
+
+  @Test
   void cacheIgnoresQueryCaseAndSurroundingSpaces() {
     when(ytDlpService.search(eq(SearchSource.YOUTUBE_MUSIC), anyString(), anyInt()))
       .thenReturn(tracks("youtube_music", 5));

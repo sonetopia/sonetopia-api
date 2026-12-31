@@ -58,6 +58,49 @@ class YtDlpServiceTest {
   }
 
   @Test
+  void leavesASourceAloneForAWhileOnceYouTubeRefusedASearch() {
+    YouTubePause pause = new YouTubePause();
+    YtDlpService service = new YtDlpService("yt-dlp-does-not-exist", 5, "", 100, 0, pause);
+
+    ResponseStatusException refused = service.failedSearchException(SearchSource.YOUTUBE_MUSIC,
+      "ERROR: [youtube:music:search_url] coldplay: Unable to download API page: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)");
+
+    assertInstanceOf(YouTubeRefusedException.class, refused);
+    assertEquals(502, refused.getStatusCode().value());
+    // yt-dlp is missing here, so a 500 says that a search tried to start it
+    assertEquals(502, searchStatus(service, SearchSource.YOUTUBE_MUSIC));
+    assertEquals(500, searchStatus(service, SearchSource.YOUTUBE));
+    assertEquals(500, searchStatus(service, SearchSource.SOUNDCLOUD));
+
+    pause.end();
+    assertEquals(500, searchStatus(service, SearchSource.YOUTUBE_MUSIC));
+  }
+
+  @Test
+  void otherSearchFailuresDoNotStopTheNextSearch() {
+    YouTubePause pause = new YouTubePause();
+    YtDlpService service = new YtDlpService("yt-dlp", 5, "", 100, 0, pause);
+
+    for (String errors : List.of(
+      "",
+      "ERROR: [youtube:search] coldplay: Unable to download API page: The read operation timed out",
+      "WARNING: [youtube:search] HTTP Error 403: Forbidden. Retrying (1/3)...\nERROR: [youtube:search] coldplay: something else"
+    )) {
+      assertFalse(service.failedSearchException(SearchSource.YOUTUBE, errors) instanceof YouTubeRefusedException, errors);
+    }
+    // SoundCloud is the last source there is
+    service.failedSearchException(SearchSource.SOUNDCLOUD, "ERROR: [soundcloud:search] HTTP Error 403: Forbidden");
+
+    for (SearchSource source : SearchSource.values()) {
+      assertFalse(pause.isActiveForSearch(source));
+    }
+  }
+
+  private static int searchStatus(YtDlpService service, SearchSource source) {
+    return assertThrows(ResponseStatusException.class, () -> service.search(source, "coldplay", 5)).getStatusCode().value();
+  }
+
+  @Test
   void parseSearchResultsKeepsOnlyPlayableTracks() {
     String output = String.join("\n",
       "{\"title\": \"Yellow\", \"id\": \"9qnqYL0eNNI\", \"url\": \"https://music.youtube.com/watch?v=9qnqYL0eNNI\", \"webpage_url\": \"https://music.youtube.com/watch?v=9qnqYL0eNNI\"}",
@@ -119,7 +162,7 @@ class YtDlpServiceTest {
 
   @Test
   void missingFileExplainsFilesizeLimit() {
-    YtDlpService service = new YtDlpService("yt-dlp", 1, "", 250, 0);
+    YtDlpService service = new YtDlpService("yt-dlp", 1, "", 250, 0, new YouTubePause());
 
     ResponseStatusException exception = service.missingFileException(
       "[download] File is larger than max-filesize (300000000 bytes > 262144000 bytes). Aborting."
@@ -131,7 +174,7 @@ class YtDlpServiceTest {
 
   @Test
   void missingFileExplainsDurationLimit() {
-    YtDlpService service = new YtDlpService("yt-dlp", 1, "", 100, 3600);
+    YtDlpService service = new YtDlpService("yt-dlp", 1, "", 100, 3600, new YouTubePause());
 
     ResponseStatusException exception = service.missingFileException(
       "[download] Coldplay - Yellow (Official Video) does not pass filter (duration<=3600), skipping .."

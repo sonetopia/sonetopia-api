@@ -30,6 +30,7 @@ import com.sonetopia.model.PlaylistPreviewRequest;
 import com.sonetopia.model.PlaylistPreviewResponse;
 import com.sonetopia.model.PlaylistSong;
 import com.sonetopia.model.PlaylistSource;
+import com.sonetopia.model.SearchSource;
 import com.sonetopia.model.StartPlaylistImportRequest;
 import com.sonetopia.model.StorageUsageResponse;
 import com.sonetopia.repository.AudioRepository;
@@ -349,7 +350,8 @@ public class PlaylistImportService {
       .total(items.size())
       .done((int) items.stream().filter(item -> item.getStatus() == Status.DONE).count())
       .finished(finished)
-      .paused(!finished && youTubePause.isActive())
+      .paused(!finished && (youTubePause.isActive()
+        || playlistImport.getSource() == PlaylistSource.SPOTIFY && youTubePause.isActiveForSearch(SearchSource.YOUTUBE)))
       .failures(items.stream()
         .filter(item -> item.getStatus() == Status.FAILED)
         .map(item -> new PlaylistImportResponse.Failure(item.getTitle(), item.getAuthor(), item.getError()))
