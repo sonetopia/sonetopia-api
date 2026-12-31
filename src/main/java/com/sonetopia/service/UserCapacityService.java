@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.sonetopia.entity.User;
+import com.sonetopia.model.SeatsResponse;
 import com.sonetopia.repository.UserRepository;
 
 /**
@@ -61,6 +62,14 @@ public class UserCapacityService {
     long taken = userRepository.countByEmailVerifiedAtIsNotNull()
         + userRepository.countByEmailVerifiedAtIsNullAndEmailVerificationSentAtAfter(reservationCutoff());
     return Math.max(0L, maxUsers - taken);
+  }
+
+  public SeatsResponse seats() {
+    return new SeatsResponse(
+      userRepository.countByEmailVerifiedAtIsNotNull(),
+      isCapped() ? freeSeats() : null,
+      userRepository.countByEmailVerifiedAtIsNullAndEmailVerificationSentAtIsNull()
+    );
   }
 
   public boolean hasFreeSeat() {
