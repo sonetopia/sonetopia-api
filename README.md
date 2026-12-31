@@ -234,6 +234,8 @@ The flow has three steps, so the user can review the metadata before anything is
 2. **Fetch**: `POST /api/v1/audio/fetch` with `{"url": "...", "with_thumbnail": true}` downloads the audio into a temporary folder and returns a `tempId` with the detected metadata. `with_thumbnail` is optional and defaults to `false`.
 3. **Save**: `POST /api/v1/audio` with JSON `{"tempId": "...", "title": "...", "type": "music"}` moves the file into the library. Temporary files that are never saved are deleted after `TEMP_AUDIO_TTL_MINUTES`.
 
+A link to a song on Spotify works as well. Only its title, artists and length come from Spotify, from the same public page as those of a playlist (see [Importing a playlist](#importing-a-playlist)). The audio is that of the same song on YouTube; `422` when it is not found there.
+
 The canonical source URL is stored with the audio when it is saved. Different links to the same video (`music.youtube.com`, `youtube.com`, `youtu.be`, extra query parameters) count as the same source.
 
 ### Search

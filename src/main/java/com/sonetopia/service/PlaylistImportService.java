@@ -58,7 +58,7 @@ public class PlaylistImportService {
   private final StorageQuotaService storageQuotaService;
   private final ValidationService validationService;
   private final YtDlpService ytDlpService;
-  private final SpotifyPlaylistReader spotifyPlaylistReader;
+  private final SpotifyReader spotifyReader;
   private final YouTubePause youTubePause;
 
   /** Null when the setting is there but empty, which would keep the app from starting with an int. */
@@ -74,7 +74,7 @@ public class PlaylistImportService {
     boolean truncated;
     List<PlaylistSong> listed;
     if (link.source() == PlaylistSource.SPOTIFY) {
-      SpotifyPlaylistReader.SpotifyPlaylist playlist = spotifyPlaylistReader.read(link.id());
+      SpotifyReader.SpotifyPlaylist playlist = spotifyReader.read(link.id());
       title = playlist.title();
       truncated = playlist.truncated();
       listed = playlist.songs();

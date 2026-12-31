@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.sonetopia.model.PlaylistSong;
 import com.sonetopia.model.PlaylistSource;
 import com.sonetopia.model.SearchResultResponse;
 import com.sonetopia.service.PlaylistLinks.PlaylistLink;
@@ -56,8 +57,50 @@ class PlaylistReadersTest {
   }
 
   @Test
+  void recognisesLinksToSpotifySongs() {
+    Optional<String> song = Optional.of("track/" + SPOTIFY_ID);
+    assertEquals(song, PlaylistLinks.parseSpotifySong("https://open.spotify.com/track/" + SPOTIFY_ID + "?si=abc"));
+    assertEquals(song, PlaylistLinks.parseSpotifySong(" https://open.spotify.com/intl-id/track/" + SPOTIFY_ID));
+    for (String url : List.of(
+      "https://open.spotify.com/playlist/" + SPOTIFY_ID,
+      "https://open.spotify.com/episode/" + SPOTIFY_ID,
+      "https://open.spotify.com/track/../" + SPOTIFY_ID,
+      "https://open.spotify.com.example.com/track/" + SPOTIFY_ID,
+      "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+      "not a link"
+    )) {
+      assertTrue(PlaylistLinks.parseSpotifySong(url).isEmpty(), url);
+    }
+  }
+
+  @Test
+  void readsASpotifySong() {
+    PlaylistSong song = SpotifyReader.parseSong("""
+      <html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{
+        "type":"track","name":"Daylight","title":"Daylight","artists":[{"name":"Joji"},{"name":"Diplo"}],"duration":163939
+        }}}}}}</script></html>
+      """);
+
+    assertEquals("Daylight", song.getTitle());
+    assertEquals("Joji, Diplo", song.getAuthor());
+    assertEquals(164, song.getDuration());
+  }
+
+  @Test
+  void saysWhetherASpotifySongIsMissingOrSpotifyChanged() {
+    ResponseStatusException missing = assertThrows(ResponseStatusException.class, () -> SpotifyReader.parseSong(
+      "<script id=\"__NEXT_DATA__\">{\"props\":{\"pageProps\":{\"status\":404}}}</script>"));
+    assertEquals(422, missing.getStatusCode().value());
+    assertEquals("This song does not exist on Spotify", missing.getReason());
+
+    ResponseStatusException changed = assertThrows(ResponseStatusException.class, () -> SpotifyReader.parseSong(
+      "<script id=\"__NEXT_DATA__\">{\"props\":{\"pageProps\":{\"state\":{\"data\":{\"entity\":{\"name\":\"Daylight\"}}}}}}</script>"));
+    assertEquals(502, changed.getStatusCode().value());
+  }
+
+  @Test
   void readsTheSongsOfASpotifyPage() {
-    SpotifyPlaylistReader.SpotifyPlaylist playlist = SpotifyPlaylistReader.parse("""
+    SpotifyReader.SpotifyPlaylist playlist = SpotifyReader.parse("""
       <html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{
         "name":"Road trip","trackList":[
           {"title":"Daylight","subtitle":"Joji,\u00a0Diplo","duration":163939,"entityType":"track"},
@@ -76,12 +119,12 @@ class PlaylistReadersTest {
 
   @Test
   void saysWhetherAPlaylistIsMissingOrSpotifyChanged() {
-    ResponseStatusException missing = assertThrows(ResponseStatusException.class, () -> SpotifyPlaylistReader.parse(
+    ResponseStatusException missing = assertThrows(ResponseStatusException.class, () -> SpotifyReader.parse(
       "<script id=\"__NEXT_DATA__\">{\"props\":{\"pageProps\":{\"status\":404}}}</script>"));
     assertEquals(422, missing.getStatusCode().value());
 
     for (String page : List.of("<html></html>", "<script id=\"__NEXT_DATA__\">{\"props\":{\"pageProps\":{\"other\":{}}}}</script>")) {
-      ResponseStatusException changed = assertThrows(ResponseStatusException.class, () -> SpotifyPlaylistReader.parse(page));
+      ResponseStatusException changed = assertThrows(ResponseStatusException.class, () -> SpotifyReader.parse(page));
       assertEquals(502, changed.getStatusCode().value());
     }
   }
