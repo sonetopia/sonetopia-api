@@ -136,13 +136,14 @@ class YtDlpServiceTest {
   void tellsAVideoThatIsGoneFromAServerThatIsRefused() {
     for (String message : List.of(
       "Video unavailable. This video is not available",
+      "This video is unavailable",
       "Private video. Sign in if you've been granted access to this video",
       "Video unavailable. This video has been removed by the uploader"
     )) {
       ResponseStatusException gone = YtDlpService.failedDownloadException("ERROR: [youtube] Os4HO32m4iM: " + message);
       assertInstanceOf(VideoUnavailableException.class, gone);
       assertEquals(422, gone.getStatusCode().value());
-      assertEquals("Unable to fetch from the provided URL", gone.getReason());
+      assertEquals("This video is not available", gone.getReason());
     }
     for (String message : List.of(
       "Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube",
@@ -150,9 +151,30 @@ class YtDlpServiceTest {
       "Unable to download API page: HTTP Error 429: Too Many Requests"
     )) {
       ResponseStatusException refused = YtDlpService.failedDownloadException("ERROR: [youtube] Os4HO32m4iM: " + message);
-      assertFalse(refused instanceof VideoUnavailableException);
-      assertEquals(422, refused.getStatusCode().value());
+      assertInstanceOf(YouTubeRefusedException.class, refused);
+      assertEquals(502, refused.getStatusCode().value());
     }
+  }
+
+  @Test
+  void recognisesARefusalAfterTheVideoWasFound() {
+    assertInstanceOf(YouTubeRefusedException.class, YtDlpService.failedDownloadException(String.join("\n",
+      "[youtube] Extracting URL: https://www.youtube.com/watch?v=Qlsu7RhOnsQ",
+      "[info] Qlsu7RhOnsQ: Downloading 1 format(s): 140",
+      "ERROR: unable to download video data: HTTP Error 403: Forbidden")));
+  }
+
+  @Test
+  void onlyBlamesTheLinkWhenItIsToBlame() {
+    assertEquals("This link is not supported", YtDlpService.failedDownloadException(
+      "ERROR: Unsupported URL: https://example.com/").getReason());
+    assertEquals("This link is not supported", YtDlpService.failedDownloadException(
+      "ERROR: [DRM] The requested site is known to use DRM protection. It will NOT be supported.").getReason());
+    // Another site that refuses says nothing about YouTube, and a warning is not what it failed for.
+    assertEquals("Unable to fetch from the provided URL", YtDlpService.failedDownloadException(
+      "ERROR: [soundcloud] a/b: HTTP Error 403: Forbidden").getReason());
+    assertEquals("Unable to fetch from the provided URL", YtDlpService.failedDownloadException(
+      "WARNING: [youtube] HTTP Error 403: Forbidden. Retrying (1/3)...\nERROR: Requested format is not available").getReason());
   }
 
   @Test

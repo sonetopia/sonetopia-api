@@ -41,8 +41,10 @@ public class YtDlpService {
   // The first video ever uploaded to YouTube, so it is not going away.
   private static final String KNOWN_VIDEO_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
   private static final List<String> UNAVAILABLE_MESSAGES = List.of(
-    "Video unavailable", "Private video", "This video has been removed", "This video is no longer available"
+    "Video unavailable", "This video is unavailable", "Private video", "This video has been removed",
+    "This video is no longer available"
   );
+  private static final List<String> UNSUPPORTED_MESSAGES = List.of("Unsupported URL", "DRM protection");
   private static final List<String> REFUSED_MESSAGES = List.of(
     "HTTP Error 403", "HTTP Error 429", "not a bot", "try again later", "rate-limited"
   );
@@ -187,10 +189,16 @@ public class YtDlpService {
   }
 
   static ResponseStatusException failedDownloadException(String processOutput) {
-    // YouTube words a rate limit almost the same: "Video unavailable. This content isn't available, try again later."
-    boolean isRefused = processOutput.contains("try again later") || processOutput.contains("rate-limited");
-    if (!isRefused && UNAVAILABLE_MESSAGES.stream().anyMatch(processOutput::contains)) {
+    // First, because YouTube words a rate limit almost like a video that is gone:
+    // "Video unavailable. This content isn't available, try again later."
+    if (processOutput.contains("[youtube") && isRefused(processOutput)) {
+      return new YouTubeRefusedException();
+    }
+    if (UNAVAILABLE_MESSAGES.stream().anyMatch(processOutput::contains)) {
       return new VideoUnavailableException();
+    }
+    if (UNSUPPORTED_MESSAGES.stream().anyMatch(processOutput::contains)) {
+      return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This link is not supported");
     }
     return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Unable to fetch from the provided URL");
   }
@@ -279,7 +287,8 @@ public class YtDlpService {
       output = runForOutput(playlistCommand(playlistId, limit, true), timeout, "listing of a playlist");
     }
     if (!output.isSuccess()) {
-      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This playlist is private or does not exist");
+      throw isRefused(output.errors()) ? new YouTubeRefusedException()
+        : new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This playlist is private or does not exist");
     }
     return parsePlaylist(output.text(), limit);
   }

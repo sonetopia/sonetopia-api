@@ -612,6 +612,9 @@ After a reload, connections that are already open (for example a browser tab tha
 | `504` with `"Audio fetch timed out"` | The app's own timeout. Raise `YT_DLP_TIMEOUT_SECONDS`, and keep nginx above it |
 | `422` `"Audio file must not exceed N MiB"` | The audio is over `YT_DLP_MAX_FILESIZE_MIB` |
 | `422` `"Audio duration must not exceed N minutes"` | The video is over `YT_DLP_MAX_DURATION_SECONDS` |
+| `502` `"YouTube is refusing this server right now"` | YouTube answered `403`, `429` or a bot check. It usually passes by itself. If it does not, update yt-dlp, check that deno is installed, and renew the cookies |
+| `422` `"This video is not available"` | The video is private, deleted or blocked in the country of the server |
+| `422` `"This link is not supported"` | yt-dlp does not know the site, or its audio is copy-protected |
 | `422` `"Unable to fetch from the provided URL"` | yt-dlp failed for another reason. Look for `yt-dlp failed for` or `yt-dlp produced no audio file` in `sudo journalctl -u sonetopia-api.service`. Common causes are an outdated yt-dlp or expired cookies |
 | `502` `"Search is currently unavailable"` | Every search source failed. The reason is logged after `yt-dlp search via ... failed with exit code`. Search runs without cookies first (YouTube can answer `403` to searches that carry account cookies) and retries with cookies only if that fails. `YouTube refuses searches of this server` means that a source is skipped for 10 minutes |
 | `Requested format is not available` in the log, with a `[jsc]` / `challenge solving failed` warning | yt-dlp's JS challenge solver does not work with the installed deno. Update yt-dlp (use the standalone `yt-dlp_linux` binary, not the Python zipapp) and deno |
