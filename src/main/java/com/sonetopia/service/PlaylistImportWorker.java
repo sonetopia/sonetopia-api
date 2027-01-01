@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.sonetopia.model.ErrorCode;
 import com.sonetopia.entity.PlaylistImportItem.Status;
 import com.sonetopia.model.CreateAudioFromTempRequest;
 import com.sonetopia.model.FetchAudioRequest;
@@ -201,7 +202,7 @@ public class PlaylistImportWorker implements ApplicationRunner, DisposableBean {
 
   private UUID download(Job job, String url) throws Exception {
     if (!importService.hasRoomFor(job)) {
-      throw new ResponseStatusException(HttpStatus.INSUFFICIENT_STORAGE, "Storage quota exceeded");
+      throw new ApiException(ErrorCode.STORAGE_QUOTA_EXCEEDED, HttpStatus.INSUFFICIENT_STORAGE, "Storage quota exceeded");
     }
 
     FetchedAudioResponse fetched = audioService.fetch(new FetchAudioRequest(url, job.withThumbnail()), job.user());

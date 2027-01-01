@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.sonetopia.model.ErrorCode;
 import com.sonetopia.entity.Playlist;
 import com.sonetopia.entity.PlaylistImport;
 import com.sonetopia.entity.PlaylistImportItem;
@@ -68,7 +69,7 @@ public class PlaylistImportService {
   public PlaylistPreviewResponse preview(PlaylistPreviewRequest request, User user) {
     validationService.validate(request);
     PlaylistLinks.PlaylistLink link = PlaylistLinks.parse(request.getUrl())
-      .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "That is not a link to a playlist"));
+      .orElseThrow(() -> new ApiException(ErrorCode.INVALID_PLAYLIST_LINK, HttpStatus.BAD_REQUEST, "That is not a link to a playlist"));
 
     String title;
     boolean truncated;
@@ -90,7 +91,7 @@ public class PlaylistImportService {
         .build()).toList();
     }
     if (listed.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This playlist has no songs to import");
+      throw new ApiException(ErrorCode.PLAYLIST_EMPTY, HttpStatus.UNPROCESSABLE_CONTENT, "This playlist has no songs to import");
     }
 
     List<LibrarySong> library = audioRepository.findLibrarySongs(user);
@@ -128,14 +129,14 @@ public class PlaylistImportService {
       .map(song -> song.toBuilder().url(song.getUrl() == null ? null : canonical(song.getUrl())).build())
       .toList();
     if (request.getSource() == PlaylistSource.YOUTUBE && songs.stream().anyMatch(song -> song.getUrl() == null)) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Song has no link");
+      throw new ApiException(ErrorCode.INVALID_IMPORT_SONG, HttpStatus.BAD_REQUEST, "Song has no link");
     }
 
     List<LibrarySong> library = audioRepository.findLibrarySongs(user);
     List<PlaylistSong> newSongs = songs.stream().filter(song -> ownCopy(song, library).isEmpty()).toList();
     int maxSongs = maxSongs(configuredMaxSongs);
     if (newSongs.size() > maxSongs) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pick at most " + maxSongs + " new songs");
+      throw new ApiException(ErrorCode.TOO_MANY_SONGS, HttpStatus.BAD_REQUEST, "Pick at most " + maxSongs + " new songs");
     }
     if (importRepository.existsByUserAndFinishedAtIsNull(user)) {
       throw alreadyRunning();
@@ -196,7 +197,7 @@ public class PlaylistImportService {
     List<PlaylistImportItem> failed = itemRepository.findByPlaylistImport_IdInOrderByPositionAsc(List.of(importId)).stream()
       .filter(item -> item.getStatus() == Status.FAILED).toList();
     if (failed.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No song failed");
+      throw new ApiException(ErrorCode.NO_FAILED_SONGS, HttpStatus.BAD_REQUEST, "No song failed");
     }
     if (importRepository.existsByUserAndFinishedAtIsNull(user)) {
       throw alreadyRunning();
@@ -297,7 +298,7 @@ public class PlaylistImportService {
 
   private PlaylistImport find(UUID importId, User user) {
     return importRepository.findByIdAndUser(importId, user)
-      .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Import not found"));
+      .orElseThrow(() -> new ApiException(ErrorCode.IMPORT_NOT_FOUND, HttpStatus.NOT_FOUND, "Import not found"));
   }
 
   /** The database allows one running import per user, also when two requests arrive at the same time. */
@@ -312,7 +313,7 @@ public class PlaylistImportService {
   private void requireRoom(User user, long bytes) {
     StorageUsageResponse usage = storageQuotaService.getUsage(user);
     if (!Boolean.TRUE.equals(usage.getUnlimited()) && bytes > usage.getRemainingBytes()) {
-      throw new ResponseStatusException(HttpStatus.INSUFFICIENT_STORAGE, "Storage quota exceeded");
+      throw new ApiException(ErrorCode.STORAGE_QUOTA_EXCEEDED, HttpStatus.INSUFFICIENT_STORAGE, "Storage quota exceeded");
     }
   }
 
@@ -328,7 +329,7 @@ public class PlaylistImportService {
   private static String canonical(String url) {
     String canonical = SourceUrls.canonicalize(url);
     if (canonical == null || !canonical.startsWith(SourceUrls.YOUTUBE_WATCH_URL)) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Song is not from YouTube");
+      throw new ApiException(ErrorCode.INVALID_IMPORT_SONG, HttpStatus.BAD_REQUEST, "Song is not from YouTube");
     }
     return canonical;
   }
@@ -338,7 +339,7 @@ public class PlaylistImportService {
   }
 
   private static ResponseStatusException alreadyRunning() {
-    return new ResponseStatusException(HttpStatus.CONFLICT, "Another playlist is still being imported");
+    return new ApiException(ErrorCode.IMPORT_ALREADY_RUNNING, HttpStatus.CONFLICT, "Another playlist is still being imported");
   }
 
   private PlaylistImportResponse toResponse(PlaylistImport playlistImport, List<PlaylistImportItem> items) {

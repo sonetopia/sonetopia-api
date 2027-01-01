@@ -14,7 +14,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
+
+import com.sonetopia.model.ErrorCode;
 
 /** Turns a stored audio into an MP3 with ffmpeg, for devices that play nothing else. */
 @Service
@@ -41,14 +42,14 @@ public class Mp3ConversionService {
     try {
       started = slots.tryAcquire(WAIT_FOR_SLOT_SECONDS, TimeUnit.SECONDS);
       if (!started) {
-        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Too many conversions are running, try again in a minute");
+        throw new ApiException(ErrorCode.CONVERSION_BUSY, HttpStatus.SERVICE_UNAVAILABLE, "Too many conversions are running, try again in a minute");
       }
       run(source, target);
       converted = true;
       return target;
     } catch (InterruptedException exception) {
       Thread.currentThread().interrupt();
-      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Conversion interrupted", exception);
+      throw new ApiException(ErrorCode.CONVERSION_FAILED, HttpStatus.INTERNAL_SERVER_ERROR, "Conversion interrupted", exception);
     } finally {
       if (started) {
         slots.release();
@@ -73,7 +74,8 @@ public class Mp3ConversionService {
         target.toString()
       ).redirectErrorStream(true).start();
     } catch (IOException exception) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.CONVERSION_FAILED,
         HttpStatus.INTERNAL_SERVER_ERROR,
         "ffmpeg is not installed or not configured",
         exception
@@ -90,7 +92,7 @@ public class Mp3ConversionService {
 
     try {
       if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-        throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "Conversion to MP3 timed out");
+        throw new ApiException(ErrorCode.CONVERSION_TIMED_OUT, HttpStatus.GATEWAY_TIMEOUT, "Conversion to MP3 timed out");
       }
     } finally {
       // Does nothing when ffmpeg has already finished.
@@ -99,7 +101,7 @@ public class Mp3ConversionService {
 
     if (process.exitValue() != 0) {
       logger.warn("ffmpeg could not convert {}: {}", source, output.join());
-      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This audio could not be converted to MP3");
+      throw new ApiException(ErrorCode.CONVERSION_FAILED, HttpStatus.UNPROCESSABLE_CONTENT, "This audio could not be converted to MP3");
     }
   }
 }

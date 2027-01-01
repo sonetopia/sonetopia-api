@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -127,7 +128,8 @@ public class YtDlpService {
     try {
       process = new ProcessBuilder(command).redirectErrorStream(true).start();
     } catch (IOException exception) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.IMPORT_UNAVAILABLE,
         HttpStatus.INTERNAL_SERVER_ERROR,
         "yt-dlp is not installed or not configured",
         exception
@@ -148,12 +150,12 @@ public class YtDlpService {
     } catch (InterruptedException exception) {
       process.destroyForcibly();
       Thread.currentThread().interrupt();
-      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Audio import interrupted", exception);
+      throw new ApiException(ErrorCode.IMPORT_UNAVAILABLE, HttpStatus.INTERNAL_SERVER_ERROR, "Audio import interrupted", exception);
     }
 
     if (!finished) {
       process.destroyForcibly();
-      throw new ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "Audio fetch timed out");
+      throw new ApiException(ErrorCode.IMPORT_TIMED_OUT, HttpStatus.GATEWAY_TIMEOUT, "Audio fetch timed out");
     }
 
     String processOutput = output.join();
@@ -179,7 +181,8 @@ public class YtDlpService {
 
     if (Files.size(audioFile) > maxFilesizeMib * 1024 * 1024) {
       Files.deleteIfExists(audioFile);
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.AUDIO_TOO_LARGE,
         HttpStatus.UNPROCESSABLE_CONTENT,
         "Audio file must not exceed " + maxFilesizeMib + " MiB"
       );
@@ -198,9 +201,9 @@ public class YtDlpService {
       return new VideoUnavailableException();
     }
     if (UNSUPPORTED_MESSAGES.stream().anyMatch(processOutput::contains)) {
-      return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This link is not supported");
+      return new ApiException(ErrorCode.LINK_NOT_SUPPORTED, HttpStatus.UNPROCESSABLE_CONTENT, "This link is not supported");
     }
-    return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Unable to fetch from the provided URL");
+    return new ApiException(ErrorCode.IMPORT_FAILED, HttpStatus.UNPROCESSABLE_CONTENT, "Unable to fetch from the provided URL");
   }
 
   /** Whether YouTube still answers this server, asked without downloading anything. */
@@ -220,18 +223,20 @@ public class YtDlpService {
 
   ResponseStatusException missingFileException(String processOutput) {
     if (processOutput.contains("larger than max-filesize")) {
-      return new ResponseStatusException(
+      return new ApiException(
+        ErrorCode.AUDIO_TOO_LARGE,
         HttpStatus.UNPROCESSABLE_CONTENT,
         "Audio file must not exceed " + maxFilesizeMib + " MiB"
       );
     }
     if (maxDurationSeconds > 0 && processOutput.contains("does not pass filter")) {
-      return new ResponseStatusException(
+      return new ApiException(
+        ErrorCode.AUDIO_TOO_LONG,
         HttpStatus.UNPROCESSABLE_CONTENT,
         "Audio duration must not exceed " + formatDuration(maxDurationSeconds)
       );
     }
-    return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "Unable to fetch from the provided URL");
+    return new ApiException(ErrorCode.IMPORT_FAILED, HttpStatus.UNPROCESSABLE_CONTENT, "Unable to fetch from the provided URL");
   }
 
   private static String formatDuration(long seconds) {
@@ -264,7 +269,7 @@ public class YtDlpService {
 
   ResponseStatusException failedSearchException(SearchSource source, String errors) {
     if (source == SearchSource.SOUNDCLOUD || !isRefused(errors)) {
-      return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
+      return new ApiException(ErrorCode.SEARCH_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "Search source is unavailable");
     }
     logger.warn("YouTube refuses searches of this server, {} is skipped for {} minutes",
       source.label(), YouTubePause.SEARCH_LENGTH.toMinutes());
@@ -288,7 +293,7 @@ public class YtDlpService {
     }
     if (!output.isSuccess()) {
       throw isRefused(output.errors()) ? new YouTubeRefusedException()
-        : new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This playlist is private or does not exist");
+        : new ApiException(ErrorCode.PLAYLIST_NOT_AVAILABLE, HttpStatus.UNPROCESSABLE_CONTENT, "This playlist is private or does not exist");
     }
     return parsePlaylist(output.text(), limit);
   }
@@ -458,7 +463,8 @@ public class YtDlpService {
     try {
       process = new ProcessBuilder(command).start();
     } catch (IOException exception) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.IMPORT_UNAVAILABLE,
         HttpStatus.INTERNAL_SERVER_ERROR,
         "yt-dlp is not installed or not configured",
         exception
@@ -486,13 +492,13 @@ public class YtDlpService {
     } catch (InterruptedException exception) {
       process.destroyForcibly();
       Thread.currentThread().interrupt();
-      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Search interrupted", exception);
+      throw new ApiException(ErrorCode.SEARCH_UNAVAILABLE, HttpStatus.INTERNAL_SERVER_ERROR, "Search interrupted", exception);
     }
 
     if (!finished) {
       process.destroyForcibly();
       logger.warn("yt-dlp {} timed out after {}s", task, timeout);
-      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search source is unavailable");
+      throw new ApiException(ErrorCode.SEARCH_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "Search source is unavailable");
     }
     if (process.exitValue() != 0) {
       logger.warn("yt-dlp {} failed with exit code {}: {}",
@@ -506,17 +512,17 @@ public class YtDlpService {
     try {
       uri = URI.create(url);
     } catch (IllegalArgumentException exception) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid URL", exception);
+      throw new ApiException(ErrorCode.INVALID_URL, HttpStatus.BAD_REQUEST, "Invalid URL", exception);
     }
 
     String scheme = uri.getScheme();
     if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only HTTP and HTTPS URLs are supported");
+      throw new ApiException(ErrorCode.INVALID_URL, HttpStatus.BAD_REQUEST, "Only HTTP and HTTPS URLs are supported");
     }
 
     String host = uri.getHost();
     if (host == null || host.isBlank() || uri.getUserInfo() != null || isPrivateHost(host)) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "URL host is not allowed");
+      throw new ApiException(ErrorCode.URL_HOST_NOT_ALLOWED, HttpStatus.BAD_REQUEST, "URL host is not allowed");
     }
   }
 

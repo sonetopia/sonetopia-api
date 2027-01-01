@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -85,11 +86,11 @@ public class AuthService {
     validationService.validate(request);
 
     if (userRepository.findByUsername(request.getUsername()).isPresent()) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Username already exists");
+      throw new ApiException(ErrorCode.USERNAME_TAKEN, HttpStatus.CONFLICT, "Username already exists");
     }
 
     if (userRepository.findByEmail(request.getEmail()).isPresent()) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Email already exists");
+      throw new ApiException(ErrorCode.EMAIL_TAKEN, HttpStatus.CONFLICT, "Email already exists");
     }
 
     // No seat, or only as many as people are waiting for: the account is kept as a waiting list entry, without a verification email.
@@ -118,7 +119,8 @@ public class AuthService {
       emailService.sendVerificationEmail(user, jwtService.generateEmailVerificationToken(user));
     } catch (MailException exception) {
       logger.error("Failed to send verification email to {}", user.getEmail(), exception);
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.EMAIL_SEND_FAILED,
         HttpStatus.BAD_GATEWAY,
         "Failed to send verification email",
         exception
@@ -134,7 +136,8 @@ public class AuthService {
     try {
       userId = jwtService.extractEmailVerificationUserId(token);
     } catch (RuntimeException exception) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.INVALID_VERIFICATION_TOKEN,
         HttpStatus.BAD_REQUEST,
         "Invalid or expired verification token",
         exception
@@ -142,7 +145,8 @@ public class AuthService {
     }
 
     User user = userRepository.findById(userId)
-        .orElseThrow(() -> new ResponseStatusException(
+        .orElseThrow(() -> new ApiException(
+          ErrorCode.INVALID_VERIFICATION_TOKEN,
           HttpStatus.BAD_REQUEST,
           "Invalid or expired verification token"
         ));
@@ -186,7 +190,8 @@ public class AuthService {
       long elapsedSeconds = Duration.between(sentAt, now).getSeconds();
       if (elapsedSeconds < verificationResendCooldownSeconds) {
         long waitSeconds = verificationResendCooldownSeconds - Math.max(elapsedSeconds, 0);
-        throw new ResponseStatusException(
+        throw new ApiException(
+          ErrorCode.EMAIL_COOLDOWN,
           HttpStatus.TOO_MANY_REQUESTS,
           "Please wait " + waitSeconds + " seconds before requesting another verification email"
         );
@@ -197,7 +202,8 @@ public class AuthService {
       emailService.sendVerificationEmail(user, jwtService.generateEmailVerificationToken(user));
     } catch (MailException exception) {
       logger.error("Failed to resend verification email to {}", user.getEmail(), exception);
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.EMAIL_SEND_FAILED,
         HttpStatus.BAD_GATEWAY,
         "Failed to send verification email",
         exception
@@ -228,7 +234,8 @@ public class AuthService {
     if (previous != null) {
       long waitSeconds = verificationResendCooldownSeconds - Duration.between(previous, now).getSeconds();
       if (waitSeconds > 0) {
-        throw new ResponseStatusException(
+        throw new ApiException(
+          ErrorCode.EMAIL_COOLDOWN,
           HttpStatus.TOO_MANY_REQUESTS,
           "Please wait " + waitSeconds + " seconds before requesting another reset email"
         );
@@ -245,7 +252,8 @@ public class AuthService {
       emailService.sendPasswordResetEmail(user, jwtService.generatePasswordResetToken(user));
     } catch (MailException exception) {
       logger.error("Failed to send password reset email to {}", user.getEmail(), exception);
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.EMAIL_SEND_FAILED,
         HttpStatus.BAD_GATEWAY,
         "Failed to send password reset email",
         exception
@@ -257,7 +265,8 @@ public class AuthService {
   public void resetPassword(ResetPasswordRequest request) {
     validationService.validate(request);
 
-    ResponseStatusException invalid = new ResponseStatusException(
+    ResponseStatusException invalid = new ApiException(
+      ErrorCode.INVALID_RESET_LINK,
       HttpStatus.BAD_REQUEST,
       "Invalid or expired reset link"
     );
@@ -299,14 +308,16 @@ public class AuthService {
     String identifier = request.getUsername().trim();
     User user = userRepository.findByUsername(identifier)
         .or(() -> userRepository.findByEmailIgnoreCase(identifier))
-        .orElseThrow(() -> new ResponseStatusException(
+        .orElseThrow(() -> new ApiException(
+          ErrorCode.INVALID_CREDENTIALS,
           HttpStatus.UNAUTHORIZED,
           "Invalid username/email or password"
         ));
 
     if (user.getPassword() == null
         || !passwordEncoder.matches(request.getPassword(), user.getPassword())) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.INVALID_CREDENTIALS,
         HttpStatus.UNAUTHORIZED,
         "Invalid username/email or password"
       );
@@ -327,7 +338,7 @@ public class AuthService {
     try {
       googleToken = googleJwtDecoder.decode(request.getIdToken());
     } catch (JwtException exception) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Google token", exception);
+      throw new ApiException(ErrorCode.OAUTH_FAILED, HttpStatus.UNAUTHORIZED, "Invalid Google token", exception);
     }
 
     String googleId = googleToken.getSubject();
@@ -337,7 +348,8 @@ public class AuthService {
     if (googleId == null || googleId.isBlank()
         || email == null || email.isBlank()
         || !Boolean.TRUE.equals(emailVerified)) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.OAUTH_EMAIL_NOT_VERIFIED,
         HttpStatus.UNAUTHORIZED,
         "Google account email is not verified"
       );
@@ -376,7 +388,8 @@ public class AuthService {
         && (!identity.emailVerified()
           || identity.email() == null
           || identity.email().isBlank())) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.OAUTH_EMAIL_NOT_VERIFIED,
         HttpStatus.UNAUTHORIZED,
         "Apple account email is not verified"
       );
@@ -413,7 +426,8 @@ public class AuthService {
     if (user == null) {
       linked = true;
       if (email == null || email.isBlank()) {
-        throw new ResponseStatusException(
+        throw new ApiException(
+          ErrorCode.OAUTH_EMAIL_NOT_AVAILABLE,
           HttpStatus.UNAUTHORIZED,
           provider.displayName + " account email is not available"
         );
@@ -431,7 +445,8 @@ public class AuthService {
         user.setIsAdmin(false);
         user.setCreatedAt(now);
       } else if (getProviderId(provider, user) != null) {
-        throw new ResponseStatusException(
+        throw new ApiException(
+          ErrorCode.OAUTH_ACCOUNT_CONFLICT,
           HttpStatus.CONFLICT,
           "Email is already linked to another " + provider.displayName + " account"
         );

@@ -1,12 +1,12 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import com.sonetopia.entity.User;
 import com.sonetopia.model.StorageUsageResponse;
@@ -37,11 +37,11 @@ public class StorageQuotaService {
     try {
       newUsage = Math.addExact(currentUsage, bytes);
     } catch (ArithmeticException exception) {
-      throw new ResponseStatusException(HttpStatus.INSUFFICIENT_STORAGE, "Storage quota exceeded");
+      throw new ApiException(ErrorCode.STORAGE_QUOTA_EXCEEDED, HttpStatus.INSUFFICIENT_STORAGE, "Storage quota exceeded");
     }
 
     if (!Boolean.TRUE.equals(currentUser.getIsAdmin()) && newUsage > userQuotaBytes) {
-      throw new ResponseStatusException(HttpStatus.INSUFFICIENT_STORAGE, "Storage quota exceeded");
+      throw new ApiException(ErrorCode.STORAGE_QUOTA_EXCEEDED, HttpStatus.INSUFFICIENT_STORAGE, "Storage quota exceeded");
     }
 
     currentUser.setStorageUsed(newUsage);
@@ -73,6 +73,6 @@ public class StorageQuotaService {
 
   private User getLockedUser(UUID userId) {
     return userRepository.findByIdForUpdate(userId)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, HttpStatus.UNAUTHORIZED, "User not found"));
   }
 }

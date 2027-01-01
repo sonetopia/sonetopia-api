@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -63,16 +64,17 @@ public class SearchService {
   public SearchResponse search(User user, String query, String sourceLabel, int limit, int offset) {
     String normalizedQuery = query == null ? "" : query.trim();
     if (normalizedQuery.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Search query is required");
+      throw new ApiException(ErrorCode.SEARCH_QUERY_REQUIRED, HttpStatus.BAD_REQUEST, "Search query is required");
     }
     if (normalizedQuery.length() > MAX_QUERY_LENGTH) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.SEARCH_QUERY_TOO_LONG,
         HttpStatus.BAD_REQUEST,
         "Search query must be at most " + MAX_QUERY_LENGTH + " characters"
       );
     }
     if (offset < 0) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Offset must not be negative");
+      throw new ApiException(ErrorCode.INVALID_OFFSET, HttpStatus.BAD_REQUEST, "Offset must not be negative");
     }
     int pageSize = Math.max(1, Math.min(limit, MAX_PAGE_SIZE));
 
@@ -107,7 +109,7 @@ public class SearchService {
     }
 
     if (!anySourceResponded) {
-      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Search is currently unavailable");
+      throw new ApiException(ErrorCode.SEARCH_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "Search is currently unavailable");
     }
     return SearchResponse.builder()
       .offset(offset)
@@ -122,7 +124,7 @@ public class SearchService {
       return List.of(SearchSource.values());
     }
     SearchSource source = SearchSource.fromLabel(sourceLabel)
-      .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown search source"));
+      .orElseThrow(() -> new ApiException(ErrorCode.UNKNOWN_SEARCH_SOURCE, HttpStatus.BAD_REQUEST, "Unknown search source"));
     return List.of(source);
   }
 

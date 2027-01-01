@@ -4,7 +4,7 @@ Backend for Sonetopia, a personal music library: upload audio, import it from a 
 
 - **Stack:** Java 25, Spring Boot 4, Spring Security (JWT), Spring Data JPA, Flyway, PostgreSQL
 - **Audio import:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) + [ffmpeg](https://ffmpeg.org/)
-- **Responses** share one envelope: `{ "data": ..., "errors": ... }`
+- **Responses** share one envelope: `{ "data": ..., "errors": ..., "code": ... }`. `errors` is an English message; `code` (see `ErrorCode`) is stable, so clients translate by it
 
 ## Contents
 

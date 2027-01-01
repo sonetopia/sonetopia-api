@@ -9,6 +9,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.sonetopia.entity.User;
+import com.sonetopia.model.ErrorCode;
 import com.sonetopia.model.WebResponse;
 
 import jakarta.servlet.FilterChain;
@@ -45,7 +46,7 @@ public class EmailVerificationFilter extends OncePerRequestFilter {
       response.setContentType(MediaType.APPLICATION_JSON_VALUE);
       response.getWriter().write(
         objectMapper.writeValueAsString(
-          WebResponse.builder().errors("Email is not verified").build()
+          WebResponse.builder().errors("Email is not verified").code(ErrorCode.EMAIL_NOT_VERIFIED).build()
         )
       );
       return;

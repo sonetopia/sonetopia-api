@@ -1,8 +1,10 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,10 +33,10 @@ public class PlaylistAudioService {
   @Transactional 
   public void add(UUID playlistId, UUID audioId, User user) {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-      .orElseThrow(() -> new IllegalArgumentException("Playlist not found or does not belong to the user"));
+      .orElseThrow(() -> new ApiException(ErrorCode.PLAYLIST_NOT_FOUND, HttpStatus.BAD_REQUEST, "Playlist not found or does not belong to the user"));
     
     Audio audio = audioRepository.findByIdAndUser(audioId, user)
-      .orElseThrow(() -> new IllegalArgumentException("Audio not found or does not belong to the user"));
+      .orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.BAD_REQUEST, "Audio not found or does not belong to the user"));
 
     int nextPosition = playlistAudioRepository
       .findFirstByPlaylist_IdOrderByPositionDesc(playlist.getId())
@@ -52,18 +54,24 @@ public class PlaylistAudioService {
   @Transactional
   public void update(UUID playlistId, UUID audioId, int newPosition, User user) {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-      .orElseThrow(() -> new IllegalArgumentException(
+      .orElseThrow(() -> new ApiException(
+          ErrorCode.PLAYLIST_NOT_FOUND,
+          HttpStatus.BAD_REQUEST,
           "Playlist not found or does not belong to the user"
       ));
 
     Audio audio = audioRepository.findByIdAndUser(audioId, user)
-      .orElseThrow(() -> new IllegalArgumentException(
+      .orElseThrow(() -> new ApiException(
+          ErrorCode.AUDIO_NOT_FOUND,
+          HttpStatus.BAD_REQUEST,
           "Audio not found or does not belong to the user"
       ));
 
     PlaylistAudio playlistAudio = playlistAudioRepository
       .findFirstByPlaylist_IdAndAudio_Id(playlist.getId(), audio.getId())
-      .orElseThrow(() -> new IllegalArgumentException(
+      .orElseThrow(() -> new ApiException(
+          ErrorCode.AUDIO_NOT_IN_PLAYLIST,
+          HttpStatus.BAD_REQUEST,
           "Audio not found in the specified playlist"
       ));
 
@@ -73,7 +81,7 @@ public class PlaylistAudioService {
     int maxPosition = playlistAudioList.size() - 1;
 
     if (newPosition < 0 || newPosition > maxPosition) {
-      throw new IllegalArgumentException("Invalid playlist position");
+      throw new ApiException(ErrorCode.INVALID_PLAYLIST_POSITION, HttpStatus.BAD_REQUEST, "Invalid playlist position");
     }
 
     if (newPosition < oldPosition) {
@@ -96,18 +104,24 @@ public class PlaylistAudioService {
   @Transactional
   public void remove(UUID playlistId, UUID audioId, User user) {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-      .orElseThrow(() -> new IllegalArgumentException(
+      .orElseThrow(() -> new ApiException(
+          ErrorCode.PLAYLIST_NOT_FOUND,
+          HttpStatus.BAD_REQUEST,
           "Playlist not found or does not belong to the user"
       ));
 
     Audio audio = audioRepository.findByIdAndUser(audioId, user)
-      .orElseThrow(() -> new IllegalArgumentException(
+      .orElseThrow(() -> new ApiException(
+          ErrorCode.AUDIO_NOT_FOUND,
+          HttpStatus.BAD_REQUEST,
           "Audio not found or does not belong to the user"
       ));
 
     PlaylistAudio playlistAudio = playlistAudioRepository
       .findFirstByPlaylist_IdAndAudio_Id(playlist.getId(), audio.getId())
-      .orElseThrow(() -> new IllegalArgumentException(
+      .orElseThrow(() -> new ApiException(
+          ErrorCode.AUDIO_NOT_IN_PLAYLIST,
+          HttpStatus.BAD_REQUEST,
           "Audio not found in the specified playlist"
       ));
 
@@ -123,7 +137,9 @@ public class PlaylistAudioService {
   @Transactional(readOnly = true)
   public List<PlaylistAudioResponse> list(UUID playlistId, User user) {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-      .orElseThrow(() -> new IllegalArgumentException(
+      .orElseThrow(() -> new ApiException(
+          ErrorCode.PLAYLIST_NOT_FOUND,
+          HttpStatus.BAD_REQUEST,
           "Playlist not found or does not belong to the user"
       ));
 

@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -34,7 +35,6 @@ import org.springframework.core.io.UrlResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.sonetopia.entity.Audio;
@@ -83,7 +83,8 @@ public class LocalAudioStorageService implements AudioStorageService {
       // An .m4a can also hold Apple Lossless or a protected track, which most browsers cannot play.
       if (extension.equals("m4a")
           && !EncoderType.AAC.getDescription().equals(parsedAudio.getAudioHeader().getEncodingType())) {
-        throw new ResponseStatusException(
+        throw new ApiException(
+          ErrorCode.UNSUPPORTED_M4A,
           HttpStatus.UNPROCESSABLE_CONTENT,
           "Only M4A files with AAC audio are supported, not Apple Lossless or protected ones"
         );
@@ -95,10 +96,11 @@ public class LocalAudioStorageService implements AudioStorageService {
         e.addSuppressed(cleanupException);
       }
 
-      if (e instanceof ResponseStatusException rejection) {
+      if (e instanceof ApiException rejection) {
         throw rejection;
       }
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.UNSUPPORTED_AUDIO_FILE,
         HttpStatus.UNPROCESSABLE_CONTENT,
         "Invalid or unsupported audio file",
         e
@@ -143,10 +145,11 @@ public class LocalAudioStorageService implements AudioStorageService {
    */
   public void validateLyricsFile(MultipartFile lyricsFile) throws IOException {
     if (lyricsFile == null || lyricsFile.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lyrics file is empty");
+      throw new ApiException(ErrorCode.LYRICS_FILE_EMPTY, HttpStatus.BAD_REQUEST, "Lyrics file is empty");
     }
     if (lyricsFile.getSize() > MAX_LYRICS_BYTES) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.LYRICS_FILE_TOO_LARGE,
         HttpStatus.UNPROCESSABLE_CONTENT,
         "Lyrics file must not exceed " + (MAX_LYRICS_BYTES / 1024) + " KiB"
       );
@@ -157,7 +160,8 @@ public class LocalAudioStorageService implements AudioStorageService {
       ? name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)
       : null;
     if (extension == null || !LYRICS_EXTENSIONS.contains(extension)) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.LYRICS_FILE_TYPE,
         HttpStatus.UNPROCESSABLE_CONTENT,
         "Lyrics file must be a .lrc or .txt file"
       );
@@ -200,7 +204,8 @@ public class LocalAudioStorageService implements AudioStorageService {
       }
       return text;
     } catch (CharacterCodingException e) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.LYRICS_FILE_ENCODING,
         HttpStatus.UNPROCESSABLE_CONTENT,
         "Lyrics file must be UTF-8 text",
         e
@@ -240,7 +245,7 @@ public class LocalAudioStorageService implements AudioStorageService {
   public Path resolveTempAudio(UUID userId, UUID tempId) {
     Path directory = tempDirectory(userId, tempId);
     if (!Files.isDirectory(directory)) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Temporary audio not found");
+      throw new ApiException(ErrorCode.TEMP_AUDIO_EXPIRED, HttpStatus.NOT_FOUND, "Temporary audio not found");
     }
 
     try (Stream<Path> files = Files.list(directory)) {
@@ -248,9 +253,9 @@ public class LocalAudioStorageService implements AudioStorageService {
         .filter(Files::isRegularFile)
         .filter(AudioFormats::isAudioFile)
         .findFirst()
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Temporary audio not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.TEMP_AUDIO_EXPIRED, HttpStatus.NOT_FOUND, "Temporary audio not found"));
     } catch (IOException exception) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Temporary audio not found", exception);
+      throw new ApiException(ErrorCode.TEMP_AUDIO_EXPIRED, HttpStatus.NOT_FOUND, "Temporary audio not found", exception);
     }
   }
 

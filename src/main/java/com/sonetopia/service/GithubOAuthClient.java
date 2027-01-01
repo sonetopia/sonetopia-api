@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -13,7 +14,6 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class GithubOAuthClient {
@@ -59,7 +59,8 @@ public class GithubOAuthClient {
             .orElse(null));
 
     if (email == null || email.isBlank()) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.OAUTH_EMAIL_NOT_VERIFIED,
         HttpStatus.UNAUTHORIZED,
         "GitHub account has no verified email"
       );
@@ -90,17 +91,18 @@ public class GithubOAuthClient {
           .retrieve()
           .body(TokenResponse.class);
     } catch (RestClientResponseException exception) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.OAUTH_FAILED,
         HttpStatus.UNAUTHORIZED,
         "Invalid GitHub authorization code",
         exception
       );
     } catch (RestClientException exception) {
-      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to reach GitHub", exception);
+      throw new ApiException(ErrorCode.OAUTH_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "Failed to reach GitHub", exception);
     }
 
     if (response == null || response.access_token() == null || response.access_token().isBlank()) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid GitHub authorization code");
+      throw new ApiException(ErrorCode.OAUTH_FAILED, HttpStatus.UNAUTHORIZED, "Invalid GitHub authorization code");
     }
     return response.access_token();
   }
@@ -117,17 +119,18 @@ public class GithubOAuthClient {
           .body(GithubProfile.class);
 
       if (profile == null) {
-        throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Empty GitHub profile response");
+        throw new ApiException(ErrorCode.OAUTH_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "Empty GitHub profile response");
       }
       return profile;
     } catch (RestClientResponseException exception) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.OAUTH_FAILED,
         HttpStatus.UNAUTHORIZED,
         "Invalid GitHub access token",
         exception
       );
     } catch (RestClientException exception) {
-      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to reach GitHub", exception);
+      throw new ApiException(ErrorCode.OAUTH_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "Failed to reach GitHub", exception);
     }
   }
 
@@ -144,13 +147,14 @@ public class GithubOAuthClient {
 
       return emails == null ? List.of() : emails;
     } catch (RestClientResponseException exception) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.OAUTH_FAILED,
         HttpStatus.UNAUTHORIZED,
         "Invalid GitHub access token",
         exception
       );
     } catch (RestClientException exception) {
-      throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Failed to reach GitHub", exception);
+      throw new ApiException(ErrorCode.OAUTH_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "Failed to reach GitHub", exception);
     }
   }
 

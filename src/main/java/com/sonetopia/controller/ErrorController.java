@@ -7,7 +7,9 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.validation.ConstraintViolationException;
+import com.sonetopia.model.ErrorCode;
 import com.sonetopia.model.WebResponse;
+import com.sonetopia.service.ApiException;
 
 @RestControllerAdvice 
 public class ErrorController {
@@ -17,6 +19,7 @@ public class ErrorController {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(
       WebResponse.<String>builder()
         .errors(exception.getMessage())
+        .code(ErrorCode.VALIDATION_FAILED)
         .build()
     );
   }
@@ -26,6 +29,7 @@ public class ErrorController {
     return ResponseEntity.status(exception.getStatusCode()).body(
       WebResponse.<String>builder()
         .errors(exception.getReason())
+        .code(exception instanceof ApiException api ? api.getCode() : null)
         .build()
     );
   }

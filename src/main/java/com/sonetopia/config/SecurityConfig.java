@@ -21,6 +21,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import com.sonetopia.model.ErrorCode;
 import com.sonetopia.model.WebResponse;
 import com.sonetopia.repository.UserRepository;
 import com.sonetopia.security.EmailVerificationFilter;
@@ -106,7 +107,7 @@ public class SecurityConfig {
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.getWriter().write(
           objectMapper.writeValueAsString(
-            WebResponse.builder().errors("Unauthorized").build()
+            WebResponse.builder().errors("Unauthorized").code(ErrorCode.UNAUTHORIZED).build()
           )
         );
       }))

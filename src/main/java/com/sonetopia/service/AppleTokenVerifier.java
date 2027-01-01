@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -14,7 +15,6 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
-import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class AppleTokenVerifier {
@@ -44,7 +44,8 @@ public class AppleTokenVerifier {
 
   public AppleIdentity verify(String idToken) {
     if (!enabled) {
-      throw new ResponseStatusException(
+      throw new ApiException(
+        ErrorCode.OAUTH_UNAVAILABLE,
         HttpStatus.SERVICE_UNAVAILABLE,
         "Apple sign-in is not enabled"
       );
@@ -54,12 +55,12 @@ public class AppleTokenVerifier {
     try {
       token = decoder.decode(idToken);
     } catch (JwtException exception) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Apple token", exception);
+      throw new ApiException(ErrorCode.OAUTH_FAILED, HttpStatus.UNAUTHORIZED, "Invalid Apple token", exception);
     }
 
     String subject = token.getSubject();
     if (subject == null || subject.isBlank()) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Apple token");
+      throw new ApiException(ErrorCode.OAUTH_FAILED, HttpStatus.UNAUTHORIZED, "Invalid Apple token");
     }
 
     return new AppleIdentity(

@@ -14,6 +14,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.sonetopia.model.ErrorCode;
 import com.sonetopia.model.PlaylistSong;
 
 import tools.jackson.core.JacksonException;
@@ -146,10 +147,11 @@ public class SpotifyReader {
   }
 
   private static ResponseStatusException notFound(String message) {
-    return new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, message);
+    return new ApiException(NO_SONG.equals(message) ? ErrorCode.SONG_NOT_FOUND : ErrorCode.PLAYLIST_NOT_AVAILABLE,
+      HttpStatus.UNPROCESSABLE_CONTENT, message);
   }
 
   private static ResponseStatusException unreadable(Exception cause) {
-    return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Spotify could not be read right now", cause);
+    return new ApiException(ErrorCode.SPOTIFY_UNAVAILABLE, HttpStatus.BAD_GATEWAY, "Spotify could not be read right now", cause);
   }
 }

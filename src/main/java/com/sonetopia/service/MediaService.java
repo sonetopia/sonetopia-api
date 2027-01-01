@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,7 +16,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.server.ResponseStatusException;
 
 import com.sonetopia.entity.Audio;
 import com.sonetopia.entity.Playlist;
@@ -39,10 +39,10 @@ public class MediaService {
 
   @Transactional(readOnly = true)
   public ResponseEntity<Resource> getAudio(@RequestParam("id") UUID audioId, @RequestParam("expires") Long expires, @RequestParam("signature") String signature) {
-    Audio audio = audioRepository.findById(audioId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findById(audioId).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     if (!localAudioStorageService.validateSignedUrl(audioId, "audio", expires, signature)) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
+      throw new ApiException(ErrorCode.INVALID_SIGNATURE, HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
     }
 
     Resource audioResource = localAudioStorageService.load(audio.getStorageKey());
@@ -54,7 +54,7 @@ public class MediaService {
           .body(audioResource);
       
     } catch (IOException e) {
-      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to stream audio", e);
+      throw new ApiException(ErrorCode.STREAM_FAILED, HttpStatus.INTERNAL_SERVER_ERROR, "Failed to stream audio", e);
     }
   }
 
@@ -64,10 +64,10 @@ public class MediaService {
    */
   public ResponseEntity<Resource> getAudioAsMp3(UUID audioId, Long expires, String signature) {
     if (!localAudioStorageService.validateSignedUrl(audioId, "audio", expires, signature)) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
+      throw new ApiException(ErrorCode.INVALID_SIGNATURE, HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
     }
 
-    Audio audio = audioRepository.findById(audioId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findById(audioId).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
     if (AudioFormats.MP3.equals(audio.getMimeType())) {
       return getAudio(audioId, expires, signature);
     }
@@ -79,16 +79,16 @@ public class MediaService {
           .contentLength(Files.size(mp3))
           .body(new InputStreamResource(Files.newInputStream(mp3, StandardOpenOption.DELETE_ON_CLOSE)));
     } catch (IOException e) {
-      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to convert audio", e);
+      throw new ApiException(ErrorCode.CONVERSION_FAILED, HttpStatus.INTERNAL_SERVER_ERROR, "Failed to convert audio", e);
     }
   }
 
   @Transactional(readOnly = true)
   public ResponseEntity<Resource> getImageCover(@RequestParam("id") UUID audioId, @RequestParam("expires") Long expires, @RequestParam("signature") String signature) {
-    Audio audio = audioRepository.findById(audioId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findById(audioId).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     if (!localAudioStorageService.validateSignedUrl(audioId, "cover", expires, signature)) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
+      throw new ApiException(ErrorCode.INVALID_SIGNATURE, HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
     }
 
     Resource imageCoverResource = localAudioStorageService.load(audio.getCoverStorageKey());
@@ -99,20 +99,20 @@ public class MediaService {
           .body(imageCoverResource);
       
     } catch (IOException e) {
-      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to stream image cover", e);
+      throw new ApiException(ErrorCode.STREAM_FAILED, HttpStatus.INTERNAL_SERVER_ERROR, "Failed to stream image cover", e);
     }
   }
 
   @Transactional(readOnly = true)
   public ResponseEntity<Resource> getPlaylistCover(UUID playlistId, Long expires, String signature) {
     if (!localAudioStorageService.validateSignedUrl(playlistId, "playlist-cover", expires, signature)) {
-      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
+      throw new ApiException(ErrorCode.INVALID_SIGNATURE, HttpStatus.UNAUTHORIZED, "Invalid or expired signature");
     }
 
     // The cover may have been removed after the URL was signed.
     Playlist playlist = playlistRepository.findById(playlistId)
       .filter(item -> item.getCoverStorageKey() != null)
-      .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Playlist cover not found"));
+      .orElseThrow(() -> new ApiException(ErrorCode.PLAYLIST_COVER_NOT_FOUND, HttpStatus.NOT_FOUND, "Playlist cover not found"));
 
     Resource coverResource = localAudioStorageService.load(playlist.getCoverStorageKey());
     try {
@@ -122,7 +122,7 @@ public class MediaService {
           .body(coverResource);
 
     } catch (IOException e) {
-      throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to stream playlist cover", e);
+      throw new ApiException(ErrorCode.STREAM_FAILED, HttpStatus.INTERNAL_SERVER_ERROR, "Failed to stream playlist cover", e);
     }
   }
 }

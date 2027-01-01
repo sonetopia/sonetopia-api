@@ -14,4 +14,7 @@ public class WebResponse<T> {
   private T data;
 
   private String errors;
+
+  /** Set together with {@code errors} when the error has a known code. */
+  private ErrorCode code;
 }

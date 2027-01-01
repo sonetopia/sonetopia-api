@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,7 +19,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.server.ResponseStatusException;
 
 import com.sonetopia.entity.Audio;
 import com.sonetopia.entity.User;
@@ -177,7 +177,8 @@ public class AudioService {
     PlaylistSong spotifySong = PlaylistLinks.parseSpotifySong(request.getUrl()).map(spotifyReader::readSong).orElse(null);
     String url = spotifySong == null ? request.getUrl() : songMatcher
       .find(spotifySong.getTitle(), spotifySong.getAuthor(), spotifySong.getDuration())
-      .orElseThrow(() -> new ResponseStatusException(
+      .orElseThrow(() -> new ApiException(
+        ErrorCode.SONG_NOT_FOUND,
         HttpStatus.UNPROCESSABLE_CONTENT, "This song was not found on YouTube"));
 
     UUID tempId = UUID.randomUUID();
@@ -189,7 +190,8 @@ public class AudioService {
       try {
         metadata = audioMetadataService.read(audioPath);
       } catch (IOException exception) {
-        throw new ResponseStatusException(
+        throw new ApiException(
+          ErrorCode.UNSUPPORTED_AUDIO_FILE,
           HttpStatus.UNPROCESSABLE_CONTENT,
           "Downloaded file is not a supported audio file",
           exception
@@ -343,7 +345,7 @@ public class AudioService {
 
   @Transactional(readOnly = true)
   public AudioResponse get(UUID audioId, User user) {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     AudioResponse audioResponse = toAudioResponse(audio);
     audioResponse.setSignedUrl(localAudioStorageService.createSignedUrl(audio.getId(), "audio", Duration.ofMinutes(60)));
@@ -353,7 +355,7 @@ public class AudioService {
 
   @Transactional(rollbackFor = {IOException.class, RuntimeException.class})
   public AudioResponse update(UUID audioId, UpdateAudioRequest request, User user) throws IOException {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     validationService.validate(request);
 
@@ -408,7 +410,7 @@ public class AudioService {
    */
   @Transactional
   public AudioResponse updateLyrics(UUID audioId, UpdateLyricsRequest request, User user) {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     validationService.validate(request);
 
@@ -420,7 +422,7 @@ public class AudioService {
 
   @Transactional
   public AudioResponse removeCover(UUID audioId, User user) {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     if (audio.getCoverStorageKey() == null) {
       return toAudioResponse(audio);
@@ -441,7 +443,7 @@ public class AudioService {
   /** Adds or replaces the user's own lyrics file (.lrc or .txt). Leaves updated_at alone, like updateLyrics. */
   @Transactional(rollbackFor = {IOException.class, RuntimeException.class})
   public AudioResponse setLyricsFile(UUID audioId, MultipartFile lyricsFile, User user) throws IOException {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     localAudioStorageService.validateLyricsFile(lyricsFile);
 
@@ -462,7 +464,7 @@ public class AudioService {
 
   @Transactional
   public AudioResponse removeLyricsFile(UUID audioId, User user) {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     if (audio.getLyricStorageKey() == null) {
       return toAudioResponse(audio);
@@ -481,10 +483,10 @@ public class AudioService {
 
   @Transactional(readOnly = true)
   public LyricsFileResponse getLyricsFile(UUID audioId, User user) throws IOException {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     if (audio.getLyricStorageKey() == null) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Lyrics file not found");
+      throw new ApiException(ErrorCode.LYRICS_NOT_FOUND, HttpStatus.NOT_FOUND, "Lyrics file not found");
     }
 
     return LyricsFileResponse.builder()
@@ -495,7 +497,7 @@ public class AudioService {
 
   @Transactional
   public void delete(UUID audioId, User user) {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     localAudioStorageService.deleteAudioDirectory(user.getId(), audio.getId());
 
@@ -509,7 +511,7 @@ public class AudioService {
 
   @Transactional(readOnly = true)
   public AudioCoverResponse getCover(UUID audioId, User user) {
-    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Audio not found"));
+    Audio audio = audioRepository.findByIdAndUser(audioId, user).orElseThrow(() -> new ApiException(ErrorCode.AUDIO_NOT_FOUND, HttpStatus.NOT_FOUND, "Audio not found"));
 
     AudioCoverResponse audioCoverResponse = new AudioCoverResponse();
     audioCoverResponse.setId(audio.getId());

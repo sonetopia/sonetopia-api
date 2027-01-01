@@ -11,8 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.server.ResponseStatusException;
 
+import com.sonetopia.model.ErrorCode;
 import com.sonetopia.entity.Playlist;
 import com.sonetopia.entity.User;
 import com.sonetopia.model.CreatePlaylistRequest;
@@ -64,7 +64,7 @@ public class PlaylistService {
   @Transactional(readOnly = true) 
   public PlaylistResponse get(UUID playlistId, User user) {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Playlist not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.PLAYLIST_NOT_FOUND, HttpStatus.NOT_FOUND, "Playlist not found"));
 
     return toPlaylistResponse(playlist);
   }
@@ -74,7 +74,7 @@ public class PlaylistService {
     validationService.validate(request);
 
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Playlist not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.PLAYLIST_NOT_FOUND, HttpStatus.NOT_FOUND, "Playlist not found"));
 
     playlist.setTitle(request.getTitle());
     playlist.setUpdatedAt(LocalDateTime.now());
@@ -87,7 +87,7 @@ public class PlaylistService {
   @Transactional
   public void delete(UUID playlistId, User user) {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Playlist not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.PLAYLIST_NOT_FOUND, HttpStatus.NOT_FOUND, "Playlist not found"));
 
     if (playlist.getCoverStorageKey() != null) {
       localAudioStorageService.delete(playlist.getCoverStorageKey());
@@ -101,12 +101,12 @@ public class PlaylistService {
   @Transactional(rollbackFor = {IOException.class, RuntimeException.class})
   public PlaylistResponse setCover(UUID playlistId, UpdatePlaylistCoverRequest request, User user) throws IOException {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Playlist not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.PLAYLIST_NOT_FOUND, HttpStatus.NOT_FOUND, "Playlist not found"));
 
     validationService.validate(request);
     MultipartFile imageCover = request.getImageCover();
     if (imageCover == null || imageCover.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Image cover is required");
+      throw new ApiException(ErrorCode.COVER_REQUIRED, HttpStatus.BAD_REQUEST, "Image cover is required");
     }
 
     long sizeDelta = imageCover.getSize() - coverSize(playlist);
@@ -135,7 +135,7 @@ public class PlaylistService {
   @Transactional
   public PlaylistResponse removeCover(UUID playlistId, User user) {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Playlist not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.PLAYLIST_NOT_FOUND, HttpStatus.NOT_FOUND, "Playlist not found"));
 
     if (playlist.getCoverStorageKey() == null) {
       return toPlaylistResponse(playlist);
@@ -156,10 +156,10 @@ public class PlaylistService {
   @Transactional(readOnly = true)
   public PlaylistCoverResponse getCover(UUID playlistId, User user) {
     Playlist playlist = playlistRepository.findByIdAndUser(playlistId, user)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Playlist not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.PLAYLIST_NOT_FOUND, HttpStatus.NOT_FOUND, "Playlist not found"));
 
     if (playlist.getCoverStorageKey() == null) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Playlist cover not found");
+      throw new ApiException(ErrorCode.PLAYLIST_COVER_NOT_FOUND, HttpStatus.NOT_FOUND, "Playlist cover not found");
     }
 
     return PlaylistCoverResponse.builder()

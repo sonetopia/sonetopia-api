@@ -1,5 +1,6 @@
 package com.sonetopia.service;
 
+import com.sonetopia.model.ErrorCode;
 import java.time.LocalDateTime;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -7,7 +8,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import com.sonetopia.entity.User;
 import com.sonetopia.model.UpdateUserRequest;
@@ -49,7 +49,7 @@ public class UserService {
   @Transactional(readOnly = true)
   public UserResponse get(User user) {
     User currentUser = userRepository.findById(user.getId())
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, HttpStatus.NOT_FOUND, "User not found"));
 
     return toUserResponse(currentUser);
   }
@@ -59,11 +59,11 @@ public class UserService {
     validationService.validate(request);
 
     User currentUser = userRepository.findById(user.getId())
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, HttpStatus.NOT_FOUND, "User not found"));
 
     if (!currentUser.getUsername().equals(request.getUsername())
         && userRepository.findByUsername(request.getUsername()).isPresent()) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Username already exists");
+      throw new ApiException(ErrorCode.USERNAME_TAKEN, HttpStatus.CONFLICT, "Username already exists");
     }
 
     boolean changingPassword = request.getPassword() != null && !request.getPassword().isBlank();
@@ -72,14 +72,15 @@ public class UserService {
       String currentPassword = request.getCurrentPassword();
 
       if (currentPassword == null || currentPassword.isBlank()) {
-        throw new ResponseStatusException(
+        throw new ApiException(
+          ErrorCode.CURRENT_PASSWORD_REQUIRED,
           HttpStatus.BAD_REQUEST,
           "Current password is required to change password"
         );
       }
 
       if (!passwordEncoder.matches(currentPassword, currentUser.getPassword())) {
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
+        throw new ApiException(ErrorCode.CURRENT_PASSWORD_INCORRECT, HttpStatus.BAD_REQUEST, "Current password is incorrect");
       }
     }
 
@@ -100,7 +101,7 @@ public class UserService {
   @Transactional
   public void delete(User user) {
     User currentUser = userRepository.findById(user.getId())
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        .orElseThrow(() -> new ApiException(ErrorCode.USER_NOT_FOUND, HttpStatus.NOT_FOUND, "User not found"));
 
     localAudioStorageService.deleteUserDirectory(currentUser.getId());
     userRepository.delete(currentUser);
